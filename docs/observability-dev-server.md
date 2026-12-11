@@ -9,6 +9,8 @@ Terkait di README:
 * [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost): isi `/actuator/info` (versi, commit, JVM, organisasi).
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
 * Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md).
+* Masalah aplikasi yang terlihat dari metrics/alert: [runbook troubleshooting](troubleshooting.md)
+  ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa)).
 
 ```
  book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
@@ -35,6 +37,7 @@ curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app 
 ```
 
 Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)).
+Container `api` ada tapi tidak *healthy* → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat).
 
 ## 1. Prometheus
 
@@ -88,6 +91,13 @@ for t in json.load(sys.stdin)["data"]["activeTargets"]: print(t["labels"]["job"]
 # book-service http://127.0.0.1:8081/actuator/prometheus up
 curl -s 127.0.0.1:9090/api/v1/rules | grep -o '"name":"BookService[A-Za-z]*"'   # 4 alert rules
 ```
+
+Target `book-service` **down**:
+
+* `lastError` *connection refused* → container `api` mati / belum *healthy*: `docker compose ps` di `/opt/book-service`,
+  lalu [runbook: perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container).
+* `lastError` *404* → endpoint `prometheus` tidak diekspos (cek `management.endpoints.web.exposure.include`).
+* Port berbeda dari 8081 → samakan target di `/etc/prometheus/prometheus.yml` dengan `API_HOST_PORT`.
 
 > Paket Ubuntu juga memasang `prometheus-node-exporter` (metrics OS di `:9100`). Opsional: tambahkan job
 > `node` dengan target `127.0.0.1:9100` di `prometheus.yml` bila ingin memantau CPU/memori/disk server.
@@ -182,6 +192,14 @@ Buka:
 * Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
   (panel & metrics dijelaskan di [README → Observability](../README.md#observability))
 * Prometheus: http://localhost:9090/targets (job `book-service` harus **UP**)
+
+Membaca sinyal → tindakan:
+
+| Terlihat di Grafana / alert | Lanjut ke runbook |
+|---|---|
+| `BookServiceDown`, `BookServiceHighErrorRate` (5xx > 5%), readiness DOWN | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (health `DOWN`, DB, gateway `504`) |
+| `BookServiceHighLatencyP95` (> 500 ms), `BookServiceDbPoolExhausted` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (HikariCP timeout) & [perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container) |
+| Heap / GC pause naik, restart karena OOM | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (`jcmd GC.heap_info`, `Thread.print`, `VM.flags`) |
 
 > Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.
 
