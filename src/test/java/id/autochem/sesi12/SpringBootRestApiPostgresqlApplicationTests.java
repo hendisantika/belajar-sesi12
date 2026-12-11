@@ -4,6 +4,7 @@ import id.autochem.sesi12.entity.Book;
 import id.autochem.sesi12.repository.BookRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -23,7 +24,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 @Testcontainers
-@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "APP_VERSION=42")
+@SpringBootTest(webEnvironment = RANDOM_PORT, properties = {
+        "APP_VERSION=42",
+        "GIT_COMMIT=0123456789abcdef0123456789abcdef01234567",
+        "GIT_BRANCH=main",
+        "APP_ORGANIZATION=Autochem Test"})
 class SpringBootRestApiPostgresqlApplicationTests {
 
     @Container
@@ -187,6 +192,20 @@ class SpringBootRestApiPostgresqlApplicationTests {
 
         assertThat(ui.statusCode()).isEqualTo(200);
         assertThat(ui.body()).containsIgnoringCase("swagger");
+    }
+
+    @Test
+    void actuatorInfoShouldShowCommitSpringBootJvmAndOrganization() throws Exception {
+        String info = compact(get("/actuator/info", null).body());
+
+        assertThat(info)
+                .contains("\"organization\":{\"name\":\"Autochem Test\"}")
+                .contains("\"branch\":\"main\"")
+                .contains("\"id\":\"0123456789abcdef0123456789abcdef01234567\"")
+                .contains("\"idAbbrev\":\"0123456\"")
+                .contains("\"spring-boot\":{\"version\":\"" + SpringBootVersion.getVersion() + "\"}")
+                .contains("\"jvm\":{\"type\":\"HotSpot\"")
+                .contains("\"garbageCollectors\":[");
     }
 
     @Test

@@ -91,6 +91,9 @@ info:
     name: ${spring.application.name}
     version: ${APP_VERSION:local}
     description: Book REST API - Sesi 12 Docker, CI/CD & Observability
+    organization:
+      name: ${APP_ORGANIZATION:Autochem}
+# git, spring-boot.version & jvm ditambahkan oleh RuntimeInfoContributor
 
 logging:
   pattern:

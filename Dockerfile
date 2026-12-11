@@ -24,6 +24,7 @@ FROM eclipse-temurin:25-jre-alpine AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
+ARG BRANCH=unknown
 # URL repo -> GHCR otomatis menautkan package ke repository (akses tulis untuk GITHUB_TOKEN)
 ARG SOURCE=https://github.com/hendisantika/belajar-sesi12
 LABEL org.opencontainers.image.title="book-service" \
@@ -49,9 +50,12 @@ EXPOSE 8080
 
 # MaxRAMPercentage -> heap mengikuti limit memori container (hindari OOMKilled)
 # APP_VERSION = build-arg VERSION (GitHub run number dari CI) -> versi di Swagger & /actuator/info
+# GIT_COMMIT / GIT_BRANCH = build-arg REVISION / BRANCH dari CI -> /actuator/info (git)
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
     SPRING_PROFILES_ACTIVE=docker \
-    APP_VERSION="${VERSION}"
+    APP_VERSION="${VERSION}" \
+    GIT_COMMIT="${REVISION}" \
+    GIT_BRANCH="${BRANCH}"
 
 # Liveness probe untuk `docker ps` / Compose (busybox wget tersedia di alpine)
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \

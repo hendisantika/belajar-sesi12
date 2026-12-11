@@ -79,6 +79,7 @@ Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HO
 
 ```bash
 gh variable set DEPLOY_REGISTRY --repo $REPO --env development --body "dockerhub"   # default: ghcr
+gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem"  # /actuator/info app.organization.name
 # opsional: batas waktu per percobaan pull (detik) & jumlah percobaan
 gh variable set DEPLOY_PULL_TIMEOUT --repo $REPO --env development --body "300"
 gh variable set DEPLOY_PULL_RETRIES --repo $REPO --env development --body "3"

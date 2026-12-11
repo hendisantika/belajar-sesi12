@@ -101,6 +101,19 @@ docker compose up -d db
 DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 ```
 
+## Actuator info (`/actuator/info`, port 8081 localhost)
+
+| Key | Isi | Sumber |
+|---|---|---|
+| `app.version` | GitHub run number image | build-arg `VERSION` → env `APP_VERSION` |
+| `app.organization.name` | nama organisasi (default `Autochem`) | env / GitHub variable `APP_ORGANIZATION` |
+| `git.branch`, `git.commit.id`, `git.commit.idAbbrev` | commit yang di-build | build-arg CI `BRANCH`, `REVISION` → env `GIT_BRANCH`, `GIT_COMMIT` (tanpa `.git` di image) |
+| `spring-boot.version` | versi Spring Boot | `SpringBootVersion` |
+| `jvm.type`, `jvm.name`, `jvm.vendor`, `jvm.mode`, `jvm.garbageCollectors` | tipe JVM (HotSpot/OpenJ9/GraalVM) & GC aktif | `RuntimeInfoContributor` |
+| `java`, `build` | runtime Java & info build Maven | bawaan Spring Boot |
+
+Build lokal dengan info git: `GIT_COMMIT=$(git rev-parse HEAD) GIT_BRANCH=$(git branch --show-current) docker compose up -d --build`.
+
 ## API documentation (Swagger UI)
 
 | URL (lewat gateway) | Isi |

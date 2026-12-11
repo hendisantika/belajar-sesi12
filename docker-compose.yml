@@ -46,6 +46,8 @@ services:
       context: .
       args:
         VERSION: ${TAG:-local}
+        REVISION: ${GIT_COMMIT:-unknown}   # build lokal: GIT_COMMIT=$(git rev-parse HEAD) docker compose build
+        BRANCH: ${GIT_BRANCH:-unknown}
     restart: unless-stopped
     environment:
       SPRING_PROFILES_ACTIVE: docker
@@ -55,6 +57,7 @@ services:
       DB_PASS: ${DB_PASS:-}
       TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}      # false untuk production
+      APP_ORGANIZATION: ${APP_ORGANIZATION:-Autochem}  # /actuator/info app.organization.name
     depends_on:
       db:
         condition: service_healthy     # API menunggu PostgreSQL siap

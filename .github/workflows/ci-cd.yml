@@ -97,6 +97,7 @@ jobs:
           docker build \
             --build-arg VERSION="$TAG" \
             --build-arg REVISION="$GITHUB_SHA" \
+            --build-arg BRANCH="$GITHUB_REF_NAME" \
             --build-arg SOURCE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGE:$TAG" .
 
@@ -212,6 +213,7 @@ jobs:
           COMPOSE_PROFILES: ${{ vars.COMPOSE_PROFILES }}
           TRACING_SAMPLING: ${{ vars.TRACING_SAMPLING || '0.1' }}
           SWAGGER_ENABLED: ${{ vars.SWAGGER_ENABLED || 'true' }}
+          APP_ORGANIZATION: ${{ vars.APP_ORGANIZATION || 'Autochem' }}
           PULL_TIMEOUT: ${{ vars.DEPLOY_PULL_TIMEOUT || '300' }}
           PULL_RETRIES: ${{ vars.DEPLOY_PULL_RETRIES || '3' }}
           GATEWAY_HOST_PORT: ${{ vars.GATEWAY_HOST_PORT }}
@@ -220,7 +222,7 @@ jobs:
           GRAFANA_HOST_PORT: ${{ vars.GRAFANA_HOST_PORT }}
         run: |
           {
-            for v in IMAGE TAG COMPOSE_PROFILES DB_URL DB_NAME DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD TRACING_SAMPLING SWAGGER_ENABLED PULL_TIMEOUT PULL_RETRIES; do
+            for v in IMAGE TAG COMPOSE_PROFILES DB_URL DB_NAME DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD TRACING_SAMPLING SWAGGER_ENABLED APP_ORGANIZATION PULL_TIMEOUT PULL_RETRIES; do
               printf 'export %s=%q\n' "$v" "${!v}"
             done
             for v in GATEWAY_HOST_PORT API_HOST_PORT PROMETHEUS_HOST_PORT GRAFANA_HOST_PORT; do
