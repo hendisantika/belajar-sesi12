@@ -21,9 +21,13 @@ if [[ ! -t 0 ]]; then
 fi
 
 missing=()
-for v in IMAGE TAG DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD; do
+for v in IMAGE TAG DB_USER DB_PASS; do
   [[ -n "${!v:-}" ]] || missing+=("$v")
 done
+# Grafana hanya ikut bila profile observability aktif (dev server: tidak)
+if [[ ",${COMPOSE_PROFILES:-}," == *",observability,"* && -z "${GRAFANA_ADMIN_PASSWORD:-}" ]]; then
+  missing+=("GRAFANA_ADMIN_PASSWORD")
+fi
 # Tanpa profile local-db, DB_URL wajib menunjuk PostgreSQL di host
 if [[ ",${COMPOSE_PROFILES:-}," != *",local-db,"* && -z "${DB_URL:-}" ]]; then
   missing+=("DB_URL")

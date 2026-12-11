@@ -79,7 +79,7 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 
 ```shell
 cp .env.example .env     # isi DB_PASS & GRAFANA_ADMIN_PASSWORD (.env TIDAK di-commit)
-                         # COMPOSE_PROFILES=local-db -> PostgreSQL ikut jalan sebagai container
+                         # COMPOSE_PROFILES=local-db,observability -> PostgreSQL + Prometheus/Grafana ikut jalan
 docker compose up -d --build
 docker compose ps        # tunggu db, api, gateway -> (healthy)
 ```
@@ -153,7 +153,9 @@ push/PR ─► build-test ──────────────► image �
     (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
     `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR public, tidak perlu `docker login`.
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
-    [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` kosong + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
+    [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
+  * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
+    (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md).
 
 ## Observability
 

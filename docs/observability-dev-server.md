@@ -1,0 +1,188 @@
+# Install Prometheus & Grafana di Dev Server (manual)
+
+Deploy CI ke dev server **hanya** menjalankan aplikasi (`api` + `gateway`). Observability stack
+di-install sekali secara manual sebagai service native (systemd), terpisah dari siklus deploy aplikasi.
+
+```
+ book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
+            ▲ scrape 15s
+ Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000)
+                                              ▲
+ laptop ── ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ──┘   (tidak dibuka ke publik)
+```
+
+Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai *(laptop)*.
+
+## 0. Prasyarat
+
+```bash
+curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app sudah jalan
+```
+
+Bila kosong, deploy aplikasi dulu (workflow CI/CD).
+
+## 1. Prometheus
+
+### 1.1 Install
+
+```bash
+sudo apt update
+sudo apt install -y prometheus
+prometheus --version
+```
+
+### 1.2 Konfigurasi scrape & alert rules (dari repo)
+
+Kirim file dari repo *(laptop, di folder project)*:
+
+```bash
+scp -P 18400 -i ~/.ssh/belajar-sesi12-deploy \
+  observability/prometheus/prometheus-dev-server.yml \
+  observability/prometheus/alert-rules.yml \
+  observability/grafana/dashboards/book-service.json \
+  autochem@<DEV_HOST>:/tmp/
+```
+
+Pasang di server:
+
+```bash
+sudo cp -p /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.yml.bak-$(date +%Y%m%d%H%M)
+sudo install -m 644 /tmp/prometheus-dev-server.yml /etc/prometheus/prometheus.yml
+sudo install -d -m 755 /etc/prometheus/rules
+sudo install -m 644 /tmp/alert-rules.yml /etc/prometheus/rules/alert-rules.yml
+promtool check config /etc/prometheus/prometheus.yml        # harus SUCCESS
+```
+
+### 1.3 Listen hanya di localhost & retensi data
+
+```bash
+sudo cp -p /etc/default/prometheus /etc/default/prometheus.bak-$(date +%Y%m%d%H%M)
+echo 'ARGS="--web.listen-address=127.0.0.1:9090 --storage.tsdb.retention.time=15d"' \
+  | sudo tee /etc/default/prometheus
+sudo systemctl enable --now prometheus
+sudo systemctl restart prometheus
+```
+
+### 1.4 Verifikasi
+
+```bash
+systemctl is-active prometheus                                   # active
+ss -ltn | grep ':9090'                                           # 127.0.0.1:9090 saja
+curl -s 127.0.0.1:9090/api/v1/targets | python3 -c 'import json,sys
+for t in json.load(sys.stdin)["data"]["activeTargets"]: print(t["labels"]["job"], t["scrapeUrl"], t["health"], t["lastError"])'
+# book-service http://127.0.0.1:8081/actuator/prometheus up
+curl -s 127.0.0.1:9090/api/v1/rules | grep -o '"name":"BookService[A-Za-z]*"'   # 4 alert rules
+```
+
+> Paket Ubuntu juga memasang `prometheus-node-exporter` (metrics OS di `:9100`). Opsional: tambahkan job
+> `node` dengan target `127.0.0.1:9100` di `prometheus.yml` bila ingin memantau CPU/memori/disk server.
+
+## 2. Grafana
+
+### 2.1 Tambah repository resmi Grafana & install
+
+```bash
+sudo apt install -y apt-transport-https wget gnupg
+sudo mkdir -p /etc/apt/keyrings
+wget -q -O - https://apt.grafana.com/gpg.key | gpg --dearmor | sudo tee /etc/apt/keyrings/grafana.gpg >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" \
+  | sudo tee /etc/apt/sources.list.d/grafana.list
+sudo apt update
+sudo apt install -y grafana
+dpkg -s grafana | grep '^Version'
+```
+
+### 2.2 Listen hanya di localhost, matikan sign-up
+
+```bash
+sudo cp -p /etc/grafana/grafana.ini /etc/grafana/grafana.ini.bak-$(date +%Y%m%d%H%M)
+sudo sed -i \
+  -e 's/^;\?http_addr =.*/http_addr = 127.0.0.1/' \
+  -e 's/^;\?allow_sign_up =.*/allow_sign_up = false/' \
+  /etc/grafana/grafana.ini
+grep -E '^(http_addr|allow_sign_up)' /etc/grafana/grafana.ini
+```
+
+### 2.3 Provisioning datasource & dashboard (dari repo)
+
+```bash
+sudo tee /etc/grafana/provisioning/datasources/prometheus.yml >/dev/null <<'EOF'
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus          # dipakai dashboard book-service.json
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:9090
+    isDefault: true
+EOF
+
+sudo install -d -o grafana -g grafana /var/lib/grafana/dashboards
+sudo install -m 644 -o grafana -g grafana /tmp/book-service.json /var/lib/grafana/dashboards/
+sudo tee /etc/grafana/provisioning/dashboards/sesi12.yml >/dev/null <<'EOF'
+apiVersion: 1
+providers:
+  - name: sesi12
+    folder: Sesi 12
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
+EOF
+```
+
+### 2.4 Start & set password admin
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now grafana-server
+read -rsp 'Password admin Grafana: ' GPW; echo
+sudo -u grafana grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+  admin reset-admin-password "$GPW"
+unset GPW
+sudo systemctl restart grafana-server
+```
+
+> Password dibaca lewat prompt (tidak tersimpan di history shell). Grafana menyimpannya (ter-hash) di
+> database internal `/var/lib/grafana/grafana.db`, bukan di file konfigurasi.
+> `--config /etc/grafana/grafana.ini` wajib, agar yang diubah adalah database Grafana yang dipakai service.
+
+### 2.5 Verifikasi
+
+```bash
+systemctl is-active grafana-server                    # active
+ss -ltn | grep ':3000'                                # 127.0.0.1:3000 saja
+curl -s 127.0.0.1:3000/api/health                     # "database": "ok"
+```
+
+## 3. Akses dari laptop (SSH tunnel)
+
+*(laptop)*
+
+```bash
+ssh -p 18400 -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 autochem@<DEV_HOST>
+```
+
+Buka:
+
+* Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
+* Prometheus: http://localhost:9090/targets (job `book-service` harus **UP**)
+
+> Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.
+
+## 4. Bersihkan sisa container observability dari deploy lama
+
+Deploy sebelumnya sempat membuat container Prometheus/Grafana (status `Created`, belum pernah jalan):
+
+```bash
+docker rm -f sesi12-prometheus-1 sesi12-grafana-1 2>/dev/null
+docker volume rm sesi12_prometheus-data sesi12_grafana-data 2>/dev/null; true
+rm -rf /opt/book-service/observability
+```
+
+## 5. Rollback / uninstall
+
+```bash
+sudo systemctl disable --now grafana-server prometheus
+sudo apt remove -y grafana prometheus
+sudo rm -f /etc/apt/sources.list.d/grafana.list /etc/apt/keyrings/grafana.gpg
+```

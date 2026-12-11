@@ -8,8 +8,13 @@
 # Database:
 #   - Lokal / CI : COMPOSE_PROFILES=local-db (default di .env.example)
 #                  -> service "db" (PostgreSQL container) ikut dijalankan
-#   - Dev server : PostgreSQL sudah terinstall di host -> kosongkan COMPOSE_PROFILES
+#   - Dev server : PostgreSQL sudah terinstall di host -> tanpa profile local-db
 #                  dan set DB_URL=jdbc:postgresql://host.docker.internal:5432/<db>
+#
+# Observability (Prometheus + Grafana): profile "observability".
+#   - Lokal / CI : COMPOSE_PROFILES=local-db,observability
+#   - Dev server : TIDAK di-deploy (hanya api + gateway); Prometheus & Grafana
+#                  di-install manual -> docs/observability-dev-server.md
 # =====================================================================
 name: ${COMPOSE_PROJECT_NAME:-sesi12}
 
@@ -90,6 +95,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.16.0
+    profiles: [ "observability" ]
     restart: unless-stopped
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -102,6 +108,7 @@ services:
 
   grafana:
     image: grafana/grafana:13.3.2
+    profiles: [ "observability" ]
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}

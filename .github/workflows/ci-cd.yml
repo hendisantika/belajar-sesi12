@@ -189,7 +189,7 @@ jobs:
       - name: Copy compose & config ke server
         run: |
           ssh -p "$DEPLOY_PORT" -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR'"
-          scp -P "$DEPLOY_PORT" -i ~/.ssh/id_deploy -r docker-compose.yml gateway observability deploy/deploy.sh \
+          scp -P "$DEPLOY_PORT" -i ~/.ssh/id_deploy -r docker-compose.yml gateway deploy/deploy.sh \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/"
 
       # Konfigurasi & secret dikirim lewat STDIN ssh -> langsung ke proses deploy.sh.
