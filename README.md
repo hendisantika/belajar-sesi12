@@ -145,8 +145,8 @@ push/PR ─► build-test ──────────────► image �
   * Nama repository default `<username>/belajar-sesi12`, ubah lewat variable `DOCKERHUB_REPOSITORY`.
   * Tanpa variable/secret di atas, langkah ini dilewati dengan *warning*.
 * Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
-  * Variable `DEPLOY_ENABLED=true` (opsional `DEPLOY_DIR`, default `/opt/book-service`)
-  * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`)
+  * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
+  * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
   * Environment `production` dengan *required reviewers* untuk proteksi.
   * Di server: Docker + Compose, file `.env`, dan `docker login ghcr.io` bila package private.
 

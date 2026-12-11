@@ -156,8 +156,8 @@ jobs:
 
   # -------------------------------------------------------------------
   # 3. Deploy via SSH (opsional). Aktifkan dengan repository variable
-  #    DEPLOY_ENABLED=true + secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY,
-  #    DEPLOY_KNOWN_HOSTS. Environment "production" bisa diberi required reviewer.
+  #    DEPLOY_ENABLED=true (opsional DEPLOY_DIR, DEPLOY_PORT) + secrets DEPLOY_HOST,
+  #    DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS (ssh-keyscan -p <port> <host>). Environment "production" bisa diberi required reviewer.
   # -------------------------------------------------------------------
   deploy:
     name: Deploy (SSH)
@@ -171,6 +171,7 @@ jobs:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/book-service' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -183,11 +184,11 @@ jobs:
 
       - name: Copy compose & config ke server
         run: |
-          ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR'"
-          scp -i ~/.ssh/id_deploy -r docker-compose.yml gateway observability deploy/deploy.sh \
+          ssh -p "$DEPLOY_PORT" -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR'"
+          scp -P "$DEPLOY_PORT" -i ~/.ssh/id_deploy -r docker-compose.yml gateway observability deploy/deploy.sh \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/"
 
       - name: Deploy image ${{ needs.image.outputs.tag }}
         run: |
-          ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
+          ssh -p "$DEPLOY_PORT" -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
             "cd '$DEPLOY_DIR' && IMAGE='$IMAGE' TAG='$TAG' bash deploy.sh"
