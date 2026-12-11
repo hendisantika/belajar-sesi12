@@ -9,6 +9,9 @@ Container `api` menjangkaunya lewat `host.docker.internal` (= IP bridge `docker0
                                └── network sesi12_backend (172.16.0.0/12)   pg_hba: 172.16.0.0/12
 ```
 
+Image aplikasi di-pull dari **Docker Hub** (`docker.io/hendisantika/belajar-sesi12:<run_number>`), bukan GHCR,
+karena GHCR sangat lambat dari dev server (lihat [langkah 5](#5-registry-image-docker-hub-deploy_registrydockerhub)).
+
 Perintah di bawah dijalankan **di dev server** (butuh `sudo`). Ganti `<PASSWORD_KUAT>`.
 
 ## 1. Database & user khusus aplikasi
@@ -70,35 +73,13 @@ gh variable set DB_URL           --repo $REPO --env development --body "jdbc:pos
 gh variable set DB_USER          --repo $REPO --env development --body "book_app"
 gh variable set DB_NAME          --repo $REPO --env development --body "book_db"
 gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # kosong -> tanpa container db
+gh variable set DEPLOY_REGISTRY  --repo $REPO --env development --body "dockerhub"  # pull dari Docker Hub (langkah 5)
+gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem"   # /actuator/info app.organization.name
 ```
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
-
-**Registry & pull image.** Dari dev server (idcloudhost), unduhan dari GHCR hanya ~20 KB/s, sedangkan Docker Hub
-~50 MB/s (diukur 11/12/26 dengan layer 62 MB yang sama). Karena itu dev server pull dari Docker Hub:
-
-```bash
-gh variable set DEPLOY_REGISTRY --repo $REPO --env development --body "dockerhub"   # default: ghcr
-gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem"  # /actuator/info app.organization.name
-# opsional: batas waktu per percobaan pull (detik) & jumlah percobaan
-gh variable set DEPLOY_PULL_TIMEOUT --repo $REPO --env development --body "300"
-gh variable set DEPLOY_PULL_RETRIES --repo $REPO --env development --body "3"
-```
-
-Bila push ke Docker Hub dilewati (secret `DOCKERHUB_TOKEN` kosong), deploy otomatis kembali pull dari GHCR.
-Ukur ulang kecepatan registry dari server (unduh satu layer ke `/dev/null`, tanpa menyimpan apa pun):
-
-```bash
-R=hendisantika/belajar-sesi12
-D='<digest-layer>'    # mis. sha256:d65e121c..., lihat catatan di bawah
-T=$(curl -s "https://ghcr.io/token?scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
-curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'GHCR: %{speed_download} B/s\n' "https://ghcr.io/v2/$R/blobs/$D"
-T=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
-curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'Docker Hub: %{speed_download} B/s\n' "https://registry-1.docker.io/v2/$R/blobs/$D"
-```
-
-`<digest-layer>`: digest layer terbesar, mis. dari `docker buildx imagetools inspect --raw <image>@<digest-amd64>` di laptop.
-`deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS`, `GRAFANA_ADMIN_PASSWORD` atau `DB_URL` kosong.
+`deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS` atau `DB_URL` kosong (`GRAFANA_ADMIN_PASSWORD` hanya
+wajib bila profile `observability` aktif; di dev server Grafana di-install manual, lihat [observability-dev-server.md](observability-dev-server.md)).
 
 Hapus `.env` lama dan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong):
 
@@ -116,12 +97,102 @@ docker rm -f sesi12-db-1 2>/dev/null; docker volume rm sesi12_pgdata 2>/dev/null
 > ulang tanpa password). Redeploy lewat *Actions → CI/CD → Run workflow*. Perintah baca seperti
 > `docker compose ps` / `docker compose logs -f api` aman dipakai.
 
-## 5. Deploy
+## 5. Registry image: Docker Hub (`DEPLOY_REGISTRY=dockerhub`)
+
+### Kenapa Docker Hub
+
+Diukur 11/12/26 dari dev server, mengunduh layer 62 MB yang sama:
+
+| Registry | Kecepatan | Pull saat deploy |
+|---|---|---|
+| GHCR | ~20 KB/s | 7–10 menit, sering timeout (run #24, #25) |
+| Docker Hub | ~50 MB/s | ~20 detik (run #26, #27) |
+
+Detail investigasi: [troubleshooting kasus 4](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server).
+
+### Prasyarat (sekali)
+
+1. Pipeline sudah push ke Docker Hub: variable repository `DOCKERHUB_USERNAME` + secret `DOCKERHUB_TOKEN`
+   (lihat README bagian *CI/CD*). Cek di *Summary* run: ada baris `### Docker Hub: docker.io/...:<run_number>`.
+2. Repository Docker Hub **public**, sehingga server tidak perlu `docker login` (token tidak disimpan di server).
+   Cek tanpa login (laptop atau server):
+
+   ```bash
+   R=hendisantika/belajar-sesi12
+   T=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+   curl -s -o /dev/null -w 'manifest :latest -> HTTP %{http_code}\n' -H "Authorization: Bearer $T" \
+     -H 'Accept: application/vnd.oci.image.index.v1+json' "https://registry-1.docker.io/v2/$R/manifests/latest"
+   # HTTP 200 = bisa di-pull tanpa login; 401 = repository private
+   ```
+
+### Aktifkan
+
+```bash
+REPO=hendisantika/belajar-sesi12
+gh variable set DEPLOY_REGISTRY --repo $REPO --env development --body "dockerhub"
+gh variable list --repo $REPO --env development | grep DEPLOY_REGISTRY
+# opsional: batas waktu per percobaan pull (detik, default 300) & jumlah percobaan (default 3)
+gh variable set DEPLOY_PULL_TIMEOUT --repo $REPO --env development --body "300"
+gh variable set DEPLOY_PULL_RETRIES --repo $REPO --env development --body "3"
+```
+
+Berlaku mulai deploy berikutnya. Nama langkah di job deploy ikut menampilkan registry: *Deploy image 27 (dockerhub)*.
+
+### Verifikasi
+
+Log job deploy:
+
+```
+>> Deploy docker.io/hendisantika/belajar-sesi12:27 (sebelumnya: 26), profiles='dev'
+>> docker compose pull api (percobaan 1/3, timeout 300s)
+>> Deploy sukses: docker.io/hendisantika/belajar-sesi12:27 healthy
+```
+
+Di server:
+
+```bash
+cd /opt/book-service
+docker compose ps --format '{{.Service}}\t{{.Image}}\t{{.Status}}'   # api  docker.io/hendisantika/belajar-sesi12:<N>  healthy
+cat .current-tag                                                      # tag yang sedang jalan (dipakai rollback)
+```
+
+### Fallback & kembali ke GHCR
+
+* Bila langkah push Docker Hub dilewati (secret `DOCKERHUB_TOKEN` kosong / dihapus), deploy **otomatis** pull dari GHCR.
+* Rollback `deploy.sh` memakai tag sebelumnya dari registry yang sama; setiap run sejak push Docker Hub aktif
+  ada di kedua registry, jadi tag lama tetap tersedia.
+* Kembali ke GHCR (mis. Docker Hub kena rate limit / sedang gangguan):
+
+  ```bash
+  gh variable set DEPLOY_REGISTRY --repo hendisantika/belajar-sesi12 --env development --body "ghcr"
+  # atau hapus variable -> default ghcr
+  gh variable delete DEPLOY_REGISTRY --repo hendisantika/belajar-sesi12 --env development
+  ```
+
+* Pull anonim Docker Hub dibatasi *rate limit* per IP. Satu deploy = satu pull per tag, jauh di bawah batas;
+  bila suatu saat kena `toomanyrequests`, pindah sementara ke `ghcr`.
+
+### Ukur ulang kecepatan registry
+
+Unduh satu layer yang sama ke `/dev/null` dari kedua registry (di server, tidak menyimpan apa pun):
+
+```bash
+R=hendisantika/belajar-sesi12
+D='<digest-layer>'    # mis. sha256:d65e121c..., lihat catatan di bawah
+T=$(curl -s "https://ghcr.io/token?scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'GHCR: %{speed_download} B/s\n' "https://ghcr.io/v2/$R/blobs/$D"
+T=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'Docker Hub: %{speed_download} B/s\n' "https://registry-1.docker.io/v2/$R/blobs/$D"
+```
+
+`<digest-layer>`: digest layer terbesar, mis. dari `docker buildx imagetools inspect --raw <image>@<digest-amd64>` di laptop.
+
+## 6. Deploy
 
 Jalankan workflow (*Actions → CI/CD → Run workflow*, atau push ke `main`). Verifikasi di server:
 
 ```bash
-cd /opt/book-service && docker compose ps
+cd /opt/book-service && docker compose ps            # image api: docker.io/hendisantika/belajar-sesi12:<N>
 curl -s localhost:8081/actuator/health/readiness      # db UP
 sudo -u postgres psql -d book_db -c 'select version, script, success from flyway_schema_history;'
 ```
