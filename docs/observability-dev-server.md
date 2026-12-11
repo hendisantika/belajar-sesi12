@@ -73,6 +73,10 @@ scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy \
   <DEV_USERNAME>@<DEV_HOST>:/tmp/
 ```
 
+`~/.ssh/belajar-sesi12-deploy` = kunci SSH yang sama dengan pipeline deploy (private key-nya juga tersimpan di secret
+`DEPLOY_SSH_KEY`, [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)). Target scrape `127.0.0.1:8081` = port `api` yang di-publish
+deploy (`API_HOST_PORT`, default 8081).
+
 Pasang di server:
 
 ```bash
@@ -84,6 +88,8 @@ promtool check config /etc/prometheus/prometheus.yml        # harus SUCCESS
 ```
 
 ### 1.3 Listen hanya di localhost & retensi data
+
+Prinsip yang sama dengan PostgreSQL di dev server: tidak listen di IP publik ([deploy-dev-server.md langkah 2](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)).
 
 ```bash
 sudo cp -p /etc/default/prometheus /etc/default/prometheus.bak-$(date +%Y%m%d%H%M)
@@ -132,6 +138,8 @@ dpkg -s grafana | grep '^Version'
 ```
 
 ### 2.2 Listen hanya di localhost, matikan sign-up
+
+Seperti Prometheus (1.3): yang terbuka ke publik di dev server hanya gateway `:8080` ([diagram deploy-dev-server.md](deploy-dev-server.md)).
 
 ```bash
 sudo cp -p /etc/grafana/grafana.ini /etc/grafana/grafana.ini.bak-$(date +%Y%m%d%H%M)
@@ -204,6 +212,9 @@ Service tidak *active* / port tidak listen → `sudo journalctl -u grafana-serve
 ssh -p <DEV_PORT> -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
 ```
 
+User, host & port SSH sama dengan yang dipakai pipeline deploy ([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)); tambahkan
+`-i ~/.ssh/belajar-sesi12-deploy` bila kunci itu bukan kunci default di laptop.
+
 Buka:
 
 * Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
@@ -241,3 +252,6 @@ sudo systemctl disable --now grafana-server prometheus
 sudo apt remove -y grafana prometheus
 sudo rm -f /etc/apt/sources.list.d/grafana.list /etc/apt/keyrings/grafana.gpg
 ```
+
+Uninstall tidak memengaruhi aplikasi: container `api` + `gateway` tetap jalan dan deploy berikutnya tetap normal
+([deploy-dev-server.md langkah 6](deploy-dev-server.md#6-deploy)). Pasang ulang kapan saja dengan mengikuti dokumen ini dari [langkah 0](#0-prasyarat).
