@@ -8,6 +8,11 @@ Terkait di README:
 * [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log) & daftar alert rules.
 * [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost): isi `/actuator/info` (versi, commit, JVM, organisasi).
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
+* [Arsitektur](../README.md#arsitektur): diagram lokal (Prometheus/Grafana sebagai container) vs dev server (native + SSH tunnel).
+* [Menjalankan](../README.md#menjalankan): Prometheus & Grafana yang sama via Compose di laptop — cara cepat mencoba dashboard
+  & alert sebelum install di dev server.
+* [Docker image](../README.md#docker-image): flag JVM (`MaxRAMPercentage`, `UseG1GC`) yang terlihat di panel heap/GC Grafana.
+* [Evidence](../README.md#evidence-deliverable): contoh output health, metrics & log ([`health-log-evidence.md`](evidence/health-log-evidence.md)).
 * Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md) — dokumen ini adalah [langkah 7 (monitoring)](deploy-dev-server.md#7-langkah-berikutnya-monitoring)
   setelah [deploy pertama *healthy*](deploy-dev-server.md#6-deploy).
 * Masalah Prometheus/Grafana dev sendiri (target down, Grafana tidak bisa dibuka/login): [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
@@ -41,7 +46,8 @@ Secret/variable koneksi SSH di atas: [deploy-dev-server.md langkah 4](deploy-dev
 curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app sudah jalan
 ```
 
-Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)
+`books_added_total` = metrics bisnis aplikasi ([README → Observability](../README.md#observability)); muncul setelah
+aplikasi start (nilai awal 0). Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)
 dan [deploy-dev-server.md langkah 6](deploy-dev-server.md#6-deploy)).
 Container `api` ada tapi tidak *healthy* → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat).
 
