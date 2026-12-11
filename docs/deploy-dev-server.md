@@ -9,6 +9,9 @@ Container `api` menjangkaunya lewat `host.docker.internal` (= IP bridge `docker0
                                └── network sesi12_backend (172.16.0.0/12)   pg_hba: 172.16.0.0/12
 ```
 
+Gambaran lengkap lokal vs dev server (termasuk Prometheus/Grafana & SSH tunnel): [README → Arsitektur](../README.md#arsitektur).
+Ingin mencoba stack yang sama di laptop dulu (PostgreSQL container, profile `local-db`): [README → Menjalankan](../README.md#menjalankan).
+
 Image aplikasi di-pull dari **Docker Hub** (`docker.io/hendisantika/belajar-sesi12:<run_number>`), bukan GHCR,
 karena GHCR sangat lambat dari dev server (lihat [langkah 5](#5-registry-image-docker-hub-deploy_registrydockerhub)).
 
@@ -217,6 +220,14 @@ curl -s localhost:8081/actuator/info                  # versi = run number, git 
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   # 200 (SWAGGER_ENABLED=true)
 ```
 
+Uji API publik dari laptop (pagination & dynamic query, format respons di
+[README → Pagination & dynamic query](../README.md#pagination--dynamic-query-get-apibooks)):
+
+```bash
+curl -s 'http://<DEV_HOST>:8080/api/books?name=naru&page=0&size=10&sort=name,asc' -H 'accept: application/json'
+# {"content":[{"id":1,"name":"Naruto",...}],"page":{"size":10,"number":0,"totalElements":1,"totalPages":1}}
+```
+
 * Nama file migration mengikuti [konvensi Flyway di README](../README.md#flyway-migration).
 * Isi `/actuator/info`: [README → Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
 * Endpoint API & Swagger UI: [README → API documentation](../README.md#api-documentation-swagger-ui) dan [API endpoints](../README.md#api-endpoints).
@@ -239,5 +250,6 @@ Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
 Setelah deploy pertama *healthy*, pasang Prometheus & Grafana native di dev server (sekali, tidak ikut pipeline):
 [`observability-dev-server.md`](observability-dev-server.md) — [0. Prasyarat](observability-dev-server.md#0-prasyarat) → [1. Prometheus](observability-dev-server.md#1-prometheus) →
 [2. Grafana](observability-dev-server.md#2-grafana) → [3. Akses dari laptop](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Sinyal yang dikumpulkan & alert rules: [README → Observability](../README.md#observability).
 Deploy berikutnya tidak mengganggu monitoring: Prometheus terus scrape `127.0.0.1:8081` (rollback/restart container
 hanya terlihat sebagai jeda singkat di grafik).
