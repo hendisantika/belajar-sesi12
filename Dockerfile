@@ -49,9 +49,10 @@ USER app
 EXPOSE 8080
 
 # MaxRAMPercentage -> heap mengikuti limit memori container (hindari OOMKilled)
+# UseG1GC -> tanpa flag ini JVM memilih Serial GC bila memori container < ~1.8 GB / CPU < 2 (ergonomics)
 # APP_VERSION = build-arg VERSION (GitHub run number dari CI) -> versi di Swagger & /actuator/info
 # GIT_COMMIT / GIT_BRANCH = build-arg REVISION / BRANCH dari CI -> /actuator/info (git)
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
+ENV JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
     SPRING_PROFILES_ACTIVE=docker \
     APP_VERSION="${VERSION}" \
     GIT_COMMIT="${REVISION}" \

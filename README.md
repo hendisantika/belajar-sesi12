@@ -181,6 +181,7 @@ Screenshot Postman: [`docs/img`](docs/img).
 * **Build stage** `maven:3.9-eclipse-temurin-25`: `pom.xml` di-copy dulu → `dependency:go-offline` (layer cache), baru source.
 * **Runtime stage** `eclipse-temurin:25-jre-alpine`: hanya JRE + `app.jar`, `apk upgrade` (patch CVE OS), user **non-root** `app`.
 * `-XX:MaxRAMPercentage=75` → heap mengikuti limit memori container (limit 512m → heap max 384 MB).
+* `-XX:+UseG1GC` → G1 GC eksplisit; tanpa flag ini JVM memilih Serial GC karena memori container < ~1.8 GB (cek `jvm.garbageCollectors` di `/actuator/info`).
 * `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version` (run number) & `revision` (commit SHA) diisi CI.
 
 ## CI/CD (GitHub Actions)

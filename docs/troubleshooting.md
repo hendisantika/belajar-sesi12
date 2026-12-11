@@ -44,7 +44,7 @@ berbagi PID namespace dengan container aplikasi, dengan user yang sama (`app` = 
 JCMD="docker run --rm --pid=container:sesi12-api-1 --user 100:101 eclipse-temurin:25-jdk-alpine jcmd 1"
 $JCMD Thread.print      # thread dump (ambil beberapa kali dengan jeda)
 $JCMD GC.heap_info      # kondisi heap & GC
-$JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize efektif
+$JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
 ```
 
 | Masalah | Cara |
