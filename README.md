@@ -16,7 +16,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 |---|---|
 | Docker multi-stage, non-root, image hygiene | [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore) |
 | Docker Compose: gateway + service + database, tanpa commit secret | [`docker-compose.yml`](docker-compose.yml), [`gateway/nginx.conf`](gateway/nginx.conf), [`.env.example`](.env.example) |
-| CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh) |
+| CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh), [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (setup dev server) |
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
 | correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
 | Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) (lokal/CI via Compose), [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (install manual di dev server) |
@@ -78,6 +78,8 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 * Migration yang **sudah dijalankan tidak boleh diedit** (checksum akan gagal divalidasi). Perubahan skema = file baru
   dengan `x` berikutnya, misal `V4_12122026_0900__add_isbn_column.sql`.
 * Hibernate hanya `validate`; skema 100% dikelola Flyway.
+* V4 membuat extension `pg_trgm` (trusted, cukup **owner database**, bukan superuser) → di dev server `book_db` dimiliki
+  `book_app` ([deploy-dev langkah 1](docs/deploy-dev-server.md#1-database--user-khusus-aplikasi)); cek riwayat migration di server: [deploy-dev langkah 6](docs/deploy-dev-server.md#6-deploy).
 * Flyway gagal saat start / `Schema-validation: missing column` → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat).
 
 ## Menjalankan
@@ -130,7 +132,7 @@ Bean/auto-config tidak aktif, hang, atau perlu remote debug → [runbook: diagno
 | Key | Isi | Sumber |
 |---|---|---|
 | `app.version` | GitHub run number image | build-arg `VERSION` → env `APP_VERSION` |
-| `app.organization.name` | nama organisasi (default `Autochem`) | env / GitHub variable `APP_ORGANIZATION` |
+| `app.organization.name` | nama organisasi (default `Autochem`) | env / GitHub variable `APP_ORGANIZATION` ([dev: langkah 4](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) |
 | `git.branch`, `git.commit.id`, `git.commit.idAbbrev` | commit yang di-build | build-arg CI `BRANCH`, `REVISION` → env `GIT_BRANCH`, `GIT_COMMIT` (tanpa `.git` di image) |
 | `spring-boot.version` | versi Spring Boot | `SpringBootVersion` |
 | `jvm.type`, `jvm.name`, `jvm.vendor`, `jvm.mode`, `jvm.garbageCollectors` | tipe JVM (HotSpot/OpenJ9/GraalVM) & GC aktif | `RuntimeInfoContributor` |
@@ -151,7 +153,7 @@ Health/readiness `DOWN` → [runbook: tabel diagnosa cepat](docs/troubleshooting
 * Dibangun dengan **springdoc-openapi 3** (`OpenApiConfig`), server URL relatif `/` agar *Try it out* bekerja di belakang gateway.
 * Versi API di Swagger (dan `/actuator/info`) = **GitHub run number image** (`APP_VERSION`, ditanam saat build); build lokal = `local`.
 * Matikan untuk production: `SWAGGER_ENABLED=false` (Compose `.env` / GitHub variable `SWAGGER_ENABLED`) → `/swagger-ui` & `/v3/api-docs` 404.
-* Dev server: http://<dev-host>:8080/swagger-ui/index.html
+* Dev server: http://<dev-host>:8080/swagger-ui/index.html (cek setelah deploy: [deploy-dev langkah 6](docs/deploy-dev-server.md#6-deploy))
 * Swagger UI 404 padahal `SWAGGER_ENABLED=true` (mis. setelah ubah route gateway) → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
   (baris *Route baru di gateway tetap 404*).
 
@@ -274,13 +276,23 @@ push/PR ─► build-test ──────────────► image �
   * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
   * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
-  * Di server cukup Docker + Compose. **Tidak ada `.env` di server**: `DB_PASS` & `GRAFANA_ADMIN_PASSWORD`
+  * Di server cukup Docker + Compose. **Tidak ada `.env` di server** ([deploy-dev langkah 4](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)): `DB_PASS` & `GRAFANA_ADMIN_PASSWORD`
     (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
     `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR & Docker Hub public, tidak perlu `docker login`.
   * Registry pull di server: variable `DEPLOY_REGISTRY` (`ghcr` default / `dockerhub`); `DEPLOY_PULL_TIMEOUT`, `DEPLOY_PULL_RETRIES`.
     Dev server memakai `dockerhub` → [langkah 5 di `docs/deploy-dev-server.md`](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
+
+    | Langkah | Isi |
+    |---|---|
+    | [1. Database & user](docs/deploy-dev-server.md#1-database--user-khusus-aplikasi) | `book_db` milik `book_app` (cukup untuk extension `pg_trgm` di V4) |
+    | [2. Izinkan koneksi dari Docker](docs/deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker) | `listen_addresses` + `pg_hba` untuk subnet Docker, PostgreSQL start setelah `docker.service` |
+    | [3. Uji dari network Docker](docs/deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy) | `psql` dari container sebelum deploy |
+    | [4. Konfigurasi & secret](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server) | secret/variable environment `development`, tanpa `.env` di server |
+    | [5. Registry Docker Hub](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub) | `DEPLOY_REGISTRY=dockerhub`, verifikasi, fallback ke GHCR |
+    | [6. Deploy](docs/deploy-dev-server.md#6-deploy) | verifikasi di server + tabel gejala deploy gagal → runbook |
+    | [7. Monitoring](docs/deploy-dev-server.md#7-langkah-berikutnya-monitoring) | lanjut ke Prometheus & Grafana native |
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
     (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md) ([Prometheus](docs/observability-dev-server.md#1-prometheus), [Grafana](docs/observability-dev-server.md#2-grafana)).
 
@@ -339,4 +351,5 @@ container, diagnosa JVM).
 - [x] Pipeline build & test lulus ([run #48684495820](https://github.com/hendisantika/belajar-sesi12/actions/runs/48684495820), image ter-push ke GHCR)
 - [x] Health endpoint dan log terverifikasi
 - [x] Artefak di-commit ke repository
+- [x] Deploy otomatis ke dev server (job *Deploy (SSH)*, [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md))
 - [x] Runbook troubleshooting container unhealthy & pipeline gagal ([`docs/troubleshooting.md`](docs/troubleshooting.md))
