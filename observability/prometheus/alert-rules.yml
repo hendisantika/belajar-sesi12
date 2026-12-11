@@ -1,0 +1,36 @@
+# Alert berbasis GEJALA (error rate, latency, availability), bukan penyebab
+groups:
+  - name: book-service
+    rules:
+      - alert: BookServiceDown
+        expr: up{job="book-service"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "book-service tidak bisa di-scrape (down/unhealthy)"
+
+      - alert: BookServiceHighErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="book-service",status=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(http_server_requests_seconds_count{application="book-service"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Error rate 5xx book-service > 5%"
+
+      - alert: BookServiceHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_requests_seconds_bucket{application="book-service",uri!~"/actuator.*"}[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Latency p95 book-service > 500ms"
+
+      - alert: BookServiceDbPoolExhausted
+        expr: hikaricp_connections_pending{application="book-service"} > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Ada thread menunggu koneksi HikariCP (pool habis?)"

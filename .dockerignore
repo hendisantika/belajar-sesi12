@@ -1,0 +1,19 @@
+# Jangan kirim artefak/rahasia ke build context
+target/
+.git/
+.github/
+.idea/
+.mvn/wrapper/maven-wrapper.jar
+*.iml
+*.log
+logs/
+docs/
+deploy/
+observability/
+gateway/
+.env
+.env.*
+*.pptx
+Dockerfile
+docker-compose*.yml
+README.md

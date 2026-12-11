@@ -1,0 +1,19 @@
+# =====================================================================
+# Profile "docker" (SPRING_PROFILES_ACTIVE=docker) -> dipakai di Compose
+# Log JSON (ECS) siap dikirim ke ELK / Loki.
+# =====================================================================
+management:
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  structured:
+    format:
+      console: ecs                            # log JSON siap dikirim ke ELK/Loki
+    ecs:
+      service:
+        name: ${spring.application.name}
+        environment: docker
+  level:
+    com.hendisantika: INFO

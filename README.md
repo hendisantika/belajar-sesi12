@@ -1,2 +1,181 @@
 # belajar-sesi12
-Belajar Sesi 11 - Spring Boot Training
+
+[![CI/CD](https://github.com/hendisantika/belajar-sesi12/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/hendisantika/belajar-sesi12/actions/workflows/ci-cd.yml)
+![Java](https://img.shields.io/badge/Java-25-orange?logo=openjdk)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-brightgreen?logo=springboot)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue?logo=postgresql)
+![Flyway](https://img.shields.io/badge/Flyway-12-red?logo=flyway)
+
+**Spring Boot Training — Modul 03 · Sesi 12: Docker, CI/CD & Production Observability.**
+
+Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` memakai basis kode
+[spring-boot-rest-api-postgresql](https://github.com/hendisantika/spring-boot-rest-api-postgresql)
+(Book REST API), dengan *enhancement* **Flyway PostgreSQL**.
+
+| Materi slide | Implementasi |
+|---|---|
+| Docker multi-stage, non-root, image hygiene | [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore) |
+| Docker Compose: gateway + service + database, tanpa commit secret | [`docker-compose.yml`](docker-compose.yml), [`gateway/nginx.conf`](gateway/nginx.conf), [`.env.example`](.env.example) |
+| CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh) |
+| Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
+| correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/com/hendisantika/springbootrestapipostgresql/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
+| Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) |
+| Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md) |
+| **Deliverable: health/log evidence** | [`docs/evidence/`](docs/evidence) |
+
+## Arsitektur
+
+```
+             :8080                  :8081 (localhost)
+  client ──► gateway (nginx) ──► api / book-service ──► db (PostgreSQL 17)
+             X-Correlation-Id      Flyway, Actuator,        volume pgdata
+             access log JSON       log JSON (ECS)
+                                        ▲
+                     prometheus ────────┘ scrape /actuator/prometheus tiap 15s
+                         ▲
+                     grafana :3000 (dashboard "Book Service - Sesi 12")
+```
+
+## Tech stack
+
+* Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
+* PostgreSQL 17 + **Flyway** (`ddl-auto: validate`)
+* Spring Boot Actuator, Micrometer (Prometheus registry, Tracing Brave)
+* Testcontainers 2 (integration test)
+* Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana
+* GitHub Actions + Trivy (SCA & image scan), GHCR
+
+## Flyway migration
+
+Lokasi: [`src/main/resources/db/migration`](src/main/resources/db/migration).
+Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
+
+| File | Isi |
+|---|---|
+| `V1_11122026_0645__create_book_and_tag_table.sql` | sequence `book_seq`, tabel `book`, `tag` |
+| `V2_11122026_0646__add_audit_columns_and_name_index.sql` | kolom `created_at`/`updated_at`, index `name` |
+| `V3_11122026_0647__insert_sample_books.sql` | data contoh |
+
+* Flyway mengubah `_` di bagian versi menjadi titik → `V1_11122026_0645` dibaca sebagai versi **`1.11122026.0645`**.
+  Angka `x` di depan menentukan urutan, tanggal & jam menjadi penanda kapan migration dibuat.
+* Ekstensi memakai huruf kecil **`.sql`** (suffix default Flyway).
+* Migration yang **sudah dijalankan tidak boleh diedit** (checksum akan gagal divalidasi). Perubahan skema = file baru
+  dengan `x` berikutnya, misal `V4_12122026_0900__add_isbn_column.sql`.
+* Hibernate hanya `validate`; skema 100% dikelola Flyway.
+
+## Menjalankan
+
+### Prasyarat
+
+* JDK 25 (untuk build/test lokal) dan Docker (Testcontainers & Compose)
+
+### 1. Test
+
+```shell
+./mvnw clean verify      # unit + integration test (PostgreSQL via Testcontainers)
+```
+
+### 2. Seluruh stack dengan Docker Compose
+
+```shell
+cp .env.example .env     # isi DB_PASS & GRAFANA_ADMIN_PASSWORD (.env TIDAK di-commit)
+docker compose up -d --build
+docker compose ps        # tunggu db, api, gateway -> (healthy)
+```
+
+| Service | URL |
+|---|---|
+| API lewat gateway | http://localhost:8080/api/books |
+| Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
+| Prometheus | http://localhost:9090 |
+| Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
+
+Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `.env`.
+
+### 3. Tanpa Docker untuk aplikasi (IDE)
+
+```shell
+docker compose up -d db
+DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
+```
+
+## API endpoints
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| `POST` | `/api/books` | Tambah buku |
+| `GET` | `/api/books` | Semua buku |
+| `GET` | `/api/books/{id}` | Buku by id (404 bila tidak ada) |
+| `GET` | `/api/books?name=name` | Buku by nama |
+| `PUT` | `/api/books/{id}` | Update buku |
+| `DELETE` | `/api/books/{id}` | Hapus buku |
+| `DELETE` | `/api/books` | Hapus semua buku |
+
+```shell
+curl -X POST localhost:8080/api/books -H 'Content-Type: application/json' \
+  -H 'X-Correlation-Id: 7f3a91' \
+  -d '{"name":"Naruto","description":"Shinobi story","tags":["manga","ninja"]}'
+```
+
+Screenshot Postman: [`docs/img`](docs/img).
+
+## Docker image
+
+* **Build stage** `maven:3.9-eclipse-temurin-25`: `pom.xml` di-copy dulu → `dependency:go-offline` (layer cache), baru source.
+* **Runtime stage** `eclipse-temurin:25-jre-alpine`: hanya JRE + `app.jar`, `apk upgrade` (patch CVE OS), user **non-root** `app`.
+* `-XX:MaxRAMPercentage=75` → heap mengikuti limit memori container (limit 512m → heap max 384 MB).
+* `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version`/`revision` diisi CI dengan commit SHA.
+
+## CI/CD (GitHub Actions)
+
+```
+push/PR ─► build-test ──────────────► image ─────────────────────────────────► deploy
+           mvn verify (Testcontainers)   docker build -t ghcr.io/..:<sha>          (main + DEPLOY_ENABLED)
+           Trivy fs pom.xml (SCA gate)   Trivy image HIGH/CRITICAL (gate)          SSH -> deploy.sh
+                                         smoke test Compose (health + log)         rollback bila unhealthy
+                                         push GHCR :<sha> & :latest (main saja)
+```
+
+* Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
+* Tag image = 12 karakter commit SHA → mudah rollback.
+* Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
+  * Variable `DEPLOY_ENABLED=true` (opsional `DEPLOY_DIR`, default `/opt/book-service`)
+  * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`)
+  * Environment `production` dengan *required reviewers* untuk proteksi.
+  * Di server: Docker + Compose, file `.env`, dan `docker login ghcr.io` bila package private.
+
+## Observability
+
+| Sinyal | Implementasi |
+|---|---|
+| Health | `/actuator/health`, `/actuator/health/liveness` (proses hidup), `/actuator/health/readiness` (termasuk DB) |
+| Metrics | `/actuator/prometheus` — HTTP latency histogram, JVM, HikariCP, metrics bisnis `books_added_total`, `books_removed_total` |
+| Tracing | Micrometer Tracing (Brave), `traceId`/`spanId` otomatis di log, sampling 10% (`TRACING_SAMPLING`) |
+| Log | Profile `docker`: JSON **ECS** (siap ELK/Loki) berisi `correlationId`, `traceId`, `spanId`; gateway nginx juga log JSON |
+| Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis |
+
+Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404).
+
+Menelusuri satu request:
+
+```shell
+docker compose logs gateway api | grep 7f3a91
+```
+
+## Evidence (deliverable)
+
+```shell
+./scripts/collect-evidence.sh    # -> docs/evidence/health-log-evidence.md
+./scripts/simulate-db-down.sh    # -> docs/evidence/troubleshooting-db-down.md
+```
+
+* [Health, metrics & log evidence](docs/evidence/health-log-evidence.md)
+* [Kasus troubleshooting: DB mati → readiness DOWN](docs/evidence/troubleshooting-db-down.md)
+* [Trivy: tafsir satu finding & perbaikannya](docs/evidence/trivy-scan.md)
+
+## Kriteria selesai
+
+- [x] Stack berjalan (`docker compose ps` → healthy)
+- [ ] Pipeline build & test lulus (lokal: `./mvnw verify` lulus; centang setelah run GitHub Actions hijau)
+- [x] Health endpoint dan log terverifikasi
+- [x] Artefak di-commit ke repository

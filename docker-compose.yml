@@ -1,0 +1,113 @@
+# =====================================================================
+# Sesi 12 - Docker Compose: gateway + book-service + PostgreSQL
+#           + Prometheus + Grafana
+#
+#   cp .env.example .env   # isi password, .env tidak di-commit
+#   docker compose up -d --build
+# =====================================================================
+name: ${COMPOSE_PROJECT_NAME:-sesi12}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-book_db}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASS:?DB_PASS wajib diisi di .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Port DB TIDAK diekspos ke publik; hanya localhost untuk debugging
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
+    networks: [ backend ]
+
+  api:
+    image: ${IMAGE:-book-service}:${TAG:-local}
+    build:
+      context: .
+      args:
+        VERSION: ${TAG:-local}
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-book_db}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASS: ${DB_PASS:?DB_PASS wajib diisi di .env}
+      TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
+    depends_on:
+      db:
+        condition: service_healthy     # API menunggu PostgreSQL siap
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q UP" ]
+      interval: 10s
+      timeout: 3s
+      start_period: 40s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512m                 # heap = 75% (MaxRAMPercentage)
+          cpus: "1.0"
+    # Hanya localhost (actuator & debugging); traffic publik lewat gateway
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8081}:8080"
+    networks: [ backend ]
+
+  gateway:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1/health | grep -q UP" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    ports:
+      - "${GATEWAY_HOST_PORT:-8080}:80"
+    networks: [ backend ]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: [ api ]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    networks: [ backend ]
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD wajib diisi di .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [ prometheus ]
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+    networks: [ backend ]
+
+volumes:
+  pgdata:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  backend:

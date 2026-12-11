@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: sesi12
+    folder: Sesi 12
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

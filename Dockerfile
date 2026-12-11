@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+# =====================================================================
+# Sesi 12 - Docker multi-stage build
+#   Stage build   : JDK + Maven -> compile & package
+#   Stage runtime : hanya JRE + JAR (image kecil, tanpa compiler/source/cache Maven)
+# =====================================================================
+
+# ---- build stage ----
+FROM maven:3.9-eclipse-temurin-25 AS build
+WORKDIR /src
+# Copy pom.xml dulu -> layer dependency di-cache selama pom tidak berubah
+COPY pom.xml .
+RUN --mount=type=cache,target=/root/.m2 mvn -q -B dependency:go-offline
+COPY src ./src
+# Test dijalankan di CI (butuh Docker untuk Testcontainers), bukan di dalam image build
+RUN --mount=type=cache,target=/root/.m2 mvn -q -B package -DskipTests
+
+# ---- runtime stage (image kecil, tanpa JDK & Maven) ----
+FROM eclipse-temurin:25-jre-alpine AS runtime
+
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.title="book-service" \
+      org.opencontainers.image.description="Book REST API - Sesi 12 Docker, CI/CD & Observability" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.authors="hendisantika"
+
+WORKDIR /app
+# Patch paket OS (temuan Trivy: busybox/openssl HIGH yang sudah ada fix-nya),
+# lalu buat user non-root
+RUN apk upgrade --no-cache \
+ && addgroup -S app && adduser -S app -G app
+COPY --from=build --chown=app:app /src/target/app.jar app.jar
+USER app
+
+EXPOSE 8080
+
+# MaxRAMPercentage -> heap mengikuti limit memori container (hindari OOMKilled)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
+    SPRING_PROFILES_ACTIVE=docker
+
+# Liveness probe untuk `docker ps` / Compose (busybox wget tersedia di alpine)
+HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:8080/actuator/health/liveness | grep -q '"UP"' || exit 1
+
+ENTRYPOINT ["java", "-jar", "app.jar"]

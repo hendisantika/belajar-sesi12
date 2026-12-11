@@ -1,0 +1,167 @@
+# =====================================================================
+# Sesi 12 - CI/CD: build & test -> SCA scan -> image build -> Trivy gate
+#                  -> smoke test (health/log) -> push GHCR (tag SHA) -> deploy SSH
+# Secret TIDAK ditulis di YAML; semua lewat GitHub Secrets / Variables.
+# =====================================================================
+name: CI/CD
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.77.0     # pin versi scanner
+
+jobs:
+  # -------------------------------------------------------------------
+  # 1. Compile + unit/integration test (Testcontainers) + SCA dependency
+  # -------------------------------------------------------------------
+  build-test:
+    name: Build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build & test (compile + unit + integration test)
+        run: ./mvnw -B verify
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+
+      # SCA: dependency Maven dengan CVE. ~/.m2 sudah terisi oleh langkah verify
+      # sehingga Trivy tidak perlu mengunduh POM dari Maven Central (hindari 429).
+      - name: SCA scan dependency (Trivy fs, gate HIGH/CRITICAL)
+        run: |
+          docker run --rm \
+            -v "$PWD":/src:ro -v "$HOME/.m2":/root/.m2:ro \
+            "$TRIVY_IMAGE" fs --scanners vuln --offline-scan \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            /src/pom.xml
+
+  # -------------------------------------------------------------------
+  # 2. Build image -> Trivy image scan (gate) -> smoke test Compose
+  #    -> push ke GHCR hanya jika semua lolos (dan hanya di main)
+  # -------------------------------------------------------------------
+  image:
+    name: Image build, scan & push
+    needs: build-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image metadata
+        id: meta
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAG="${GITHUB_SHA::12}"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Build image (tag = commit SHA)
+        run: |
+          docker build \
+            --build-arg VERSION="$TAG" \
+            --build-arg REVISION="$GITHUB_SHA" \
+            -t "$IMAGE:$TAG" .
+
+      - name: Scan image (Trivy, gate HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            "$TRIVY_IMAGE" image --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 "$IMAGE:$TAG"
+
+      - name: Smoke test Compose (health + correlationId di log)
+        run: |
+          cp .env.example .env
+          sed -i "s/^DB_PASS=.*/DB_PASS=$(openssl rand -hex 16)/" .env
+          sed -i "s/^GRAFANA_ADMIN_PASSWORD=.*/GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)/" .env
+          docker compose up -d --no-build --wait --wait-timeout 180 db api gateway
+          curl -fsS localhost:8081/actuator/health/readiness
+          curl -fsS -H 'X-Correlation-Id: ci-${{ github.run_id }}' localhost:8080/api/books > /dev/null
+          sleep 2
+          docker compose logs --no-log-prefix gateway api | grep 'ci-${{ github.run_id }}'
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --tail 200 || true
+
+      - name: Stop Compose
+        if: always()
+        run: docker compose down -v || true
+
+      - name: Push image ke GHCR (hanya jika semua lolos)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$TAG"
+          docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+
+  # -------------------------------------------------------------------
+  # 3. Deploy via SSH (opsional). Aktifkan dengan repository variable
+  #    DEPLOY_ENABLED=true + secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY,
+  #    DEPLOY_KNOWN_HOSTS. Environment "production" bisa diberi required reviewer.
+  # -------------------------------------------------------------------
+  deploy:
+    name: Deploy (SSH)
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+      TAG: ${{ needs.image.outputs.tag }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/book-service' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Copy compose & config ke server
+        run: |
+          ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR'"
+          scp -i ~/.ssh/id_deploy -r docker-compose.yml gateway observability deploy/deploy.sh \
+            "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/"
+
+      - name: Deploy image ${{ needs.image.outputs.tag }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_DIR' && IMAGE='$IMAGE' TAG='$TAG' bash deploy.sh"
