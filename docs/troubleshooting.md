@@ -12,6 +12,7 @@ Prinsip: **mulai dari log, metrics, dan health sebelum menebak.**
 | `db` restart terus setelah upgrade image PostgreSQL (mis. 17 → 19) | `docker compose logs db` → *"in 18+, these Docker images are configured to store database data in a format which is compatible with pg_ctlcluster"* | Image 18+ menyimpan data di `/var/lib/postgresql/<versi>/docker`; volume lama di-mount ke `/var/lib/postgresql/data` | Mount volume ke `/var/lib/postgresql`. Data lama **tidak** otomatis ter-upgrade: `pg_dump`/restore atau `pg_upgrade`; lokal cukup `docker compose down -v` |
 | `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md)); atau ubah `DB_HOST_PORT` |
 | Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`) |
+| Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env`, cek firewall |
 | Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...`; dev: `flyway repair` |
 | Hibernate `Schema-validation: missing column` | log startup | Entity berubah tanpa migration | Tambah migration baru (lihat konvensi di README) |
@@ -56,3 +57,92 @@ $JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
 | Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja |
 
 > Endpoint actuator `threaddump`/`heapdump`/`env` **sengaja tidak diekspos** (lihat `management.endpoints.web.exposure.include`).
+
+## 4. Kasus: pull image lambat saat deploy (dev server)
+
+### Gejala
+
+* Job **Deploy (SSH)** berjalan lama di langkah *Deploy image N*; versi lama tetap jalan (tidak ada downtime).
+* Run #18: `docker compose pull` menggantung > 5 menit tanpa progres (sebelum ada timeout) → run dibatalkan manual.
+* Run #24/#25 (setelah ada timeout + retry):
+
+  ```
+  >> docker compose pull api (percobaan 1/3, timeout 300s)
+  >> pull gagal (exit 124, timeout)
+  >> docker compose pull api (percobaan 2/3, timeout 300s)
+  >> pull gagal (exit 124, timeout)
+  >> docker compose pull api (percobaan 3/3, timeout 300s)
+  >> Deploy sukses: ghcr.io/hendisantika/belajar-sesi12:24 healthy
+  ```
+
+  Pull #24 butuh **10 m 24 d**, #25 **7 m 13 d**. Bila ketiga percobaan gagal, deploy batal dan versi lama tetap jalan.
+
+### Diagnosa
+
+1. **Di mana prosesnya tertahan** (di server, read-only):
+
+   ```bash
+   cd /opt/book-service
+   docker compose ps -a --format '{{.Service}}\t{{.Image}}\t{{.Status}}'   # versi lama masih healthy?
+   ps -eo etimes,args | grep -E 'compose (pull|up)|deploy.sh' | grep -v grep   # etimes = detik berjalan
+   ```
+
+   `docker compose pull` dengan `etimes` mendekati 300 → pull lambat, bukan aplikasi gagal start.
+
+2. **Berapa besar yang diunduh ulang tiap deploy** (laptop): bandingkan digest layer dua tag berurutan.
+
+   ```bash
+   IMG=ghcr.io/hendisantika/belajar-sesi12
+   for t in 23 24; do
+     d=$(docker buildx imagetools inspect --raw $IMG:$t | python3 -c 'import json,sys
+   print([m["digest"] for m in json.load(sys.stdin)["manifests"] if m["platform"]["architecture"]=="amd64"][0])')
+     docker buildx imagetools inspect --raw "$IMG@$d" > /tmp/layers-$t.json
+   done
+   python3 -c 'import json
+   a,b=[[(l["digest"],l["size"]) for l in json.load(open(f"/tmp/layers-{t}.json"))["layers"]] for t in (23,24)]
+   old={d for d,_ in a}
+   print(f"diunduh ulang: {sum(s for d,s in b if d not in old)/1e6:.1f} MB dari {sum(s for _,s in b)/1e6:.1f} MB")'
+   ```
+
+   Hasil saat itu: **62 MB** dari 140 MB diunduh ulang tiap deploy, termasuk layer `app.jar` 58 MB (semua dependency
+   di satu layer, berubah setiap ada perubahan kode).
+
+3. **Seberapa cepat registry dari server**: unduh satu layer yang sama ke `/dev/null` dari GHCR & Docker Hub
+   (perintah lengkap di [`deploy-dev-server.md`](deploy-dev-server.md), bagian *Registry & pull image*).
+
+   | Registry | Kecepatan dari dev server |
+   |---|---|
+   | GHCR | ~20 KB/s (4,9 MB dalam 240 d → 62 MB ≈ 50 menit) |
+   | Docker Hub | ~50 MB/s (62 MB dalam 1,2 d) |
+
+### Akar masalah
+
+1. Jalur jaringan dev server (idcloudhost) → **GHCR sangat lambat**; Docker Hub tidak.
+2. Image **fat jar**: setiap commit mengubah layer 58 MB, jadi setiap deploy mengunduh ulang ~62 MB.
+3. `docker pull` tidak punya timeout bawaan → tanpa batas, deploy bisa menggantung (run #18).
+
+### Perbaikan
+
+| Masalah | Perbaikan | Lokasi |
+|---|---|---|
+| Pull menggantung | `timeout --kill-after=10 $PULL_TIMEOUT docker compose pull` + retry; atur via variable `DEPLOY_PULL_TIMEOUT` (default 300) & `DEPLOY_PULL_RETRIES` (default 3); job `timeout-minutes: 30` | `deploy/deploy.sh`, `.github/workflows/ci-cd.yml` |
+| GHCR lambat dari server | Variable environment `DEPLOY_REGISTRY=dockerhub` (fallback otomatis ke GHCR bila push Docker Hub dilewati) | `ci-cd.yml` job `deploy` |
+| 62 MB per deploy | **Layered jar** (`-Djarmode=tools extract --layers --launcher`): layer dependency stabil, yang berubah hanya `application` (~184 kB) + `apk upgrade` (~4 MB) | `Dockerfile` |
+| Deploy tidak perlu untuk docs | `paths-ignore: [docs/**, **.md]` | `ci-cd.yml` |
+
+### Hasil
+
+| Run | Registry | Image | Durasi pull |
+|---|---|---|---|
+| #24 | GHCR | fat jar | 10 m 24 d (timeout 2×) |
+| #25 | GHCR | fat jar | 7 m 13 d (timeout 1×) |
+| #26 | Docker Hub | layered (pertama) | 19 d |
+| #27 | Docker Hub | layered | 20 d (layer dependency & JRE *Already exists*) |
+
+### Bila terjadi lagi
+
+* Cek ulang kecepatan registry dari server (langkah 3); pindah `DEPLOY_REGISTRY` ke registry yang lebih cepat.
+* Pastikan layer dependency masih dipakai ulang: log deploy harus menunjukkan banyak `Already exists`.
+  Bila semua layer diunduh ulang padahal `pom.xml` tidak berubah, cek apakah layered jar masih dipakai di `Dockerfile`.
+* Perubahan `pom.xml` (dependency baru/upgrade) memang mengunduh ulang layer dependency sekali; deploy berikutnya cepat lagi.
+* Jangan menjalankan `docker compose pull`/`up` manual di server tanpa konfigurasi dari pipeline (secret tidak ada di server).
