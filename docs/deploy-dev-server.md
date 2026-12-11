@@ -17,6 +17,7 @@ Terkait di README: [CI/CD & deploy](../README.md#cicd-github-actions) · [Docker
 [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost) · [API documentation (Swagger UI)](../README.md#api-documentation-swagger-ui).
 Bila deploy gagal: [runbook troubleshooting](troubleshooting.md) ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container),
 [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)); gejala → bagian runbook ada di [langkah 6](#6-deploy).
+Monitoring (Prometheus & Grafana) **tidak** ikut deploy ini; di-install manual sekali → [`observability-dev-server.md`](observability-dev-server.md).
 
 Perintah di bawah dijalankan **di dev server** (butuh `sudo`). Ganti `<PASSWORD_KUAT>`.
 
@@ -77,7 +78,7 @@ Simpan di GitHub environment **`development`** (dijalankan dari laptop):
 REPO=hendisantika/belajar-sesi12
 # Secrets (diminta interaktif, tidak tampil di layar)
 gh secret set DB_PASS                --repo $REPO --env development
-gh secret set GRAFANA_ADMIN_PASSWORD --repo $REPO --env development
+gh secret set GRAFANA_ADMIN_PASSWORD --repo $REPO --env development   # opsional di dev (lihat catatan di bawah)
 
 # Variables (bukan rahasia)
 gh variable set DB_URL           --repo $REPO --env development --body "jdbc:postgresql://host.docker.internal:5432/book_db"
@@ -89,8 +90,12 @@ gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem
 ```
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
+`PROMETHEUS_HOST_PORT`/`GRAFANA_HOST_PORT` hanya berlaku untuk profile Compose `observability` (tidak dipakai di dev).
+Bila `API_HOST_PORT` diubah dari `8081`, samakan target scrape Prometheus native
+([observability langkah 1.2](observability-dev-server.md#12-konfigurasi-scrape--alert-rules-dari-repo)).
 `deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS` atau `DB_URL` kosong (`GRAFANA_ADMIN_PASSWORD` hanya
-wajib bila profile `observability` aktif; di dev server Grafana di-install manual, lihat [observability-dev-server.md](observability-dev-server.md)).
+wajib bila profile `observability` aktif; di dev server Grafana di-install manual dan password admin-nya diatur
+di sana → [observability langkah 2.4](observability-dev-server.md#24-start--set-password-admin)).
 
 Hapus `.env` lama dan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong):
 
@@ -226,4 +231,13 @@ Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
 | Readiness `DOWN` (`db`), gateway `504` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) → ulangi [langkah 3](#3-uji-dari-dalam-network-docker-sebelum-deploy) |
 | Flyway gagal saat start (checksum / versi duplikat / extension) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris Flyway) |
 | Route baru di gateway tetap 404 | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (reload nginx, otomatis di `deploy.sh`) |
-| App lambat / hang / memori naik | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
+| App lambat / hang / memori naik | Dashboard Grafana ([akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) → [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
+| Alert Prometheus *firing* | [Tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) |
+
+## 7. Langkah berikutnya: monitoring
+
+Setelah deploy pertama *healthy*, pasang Prometheus & Grafana native di dev server (sekali, tidak ikut pipeline):
+[`observability-dev-server.md`](observability-dev-server.md) — [0. Prasyarat](observability-dev-server.md#0-prasyarat) → [1. Prometheus](observability-dev-server.md#1-prometheus) →
+[2. Grafana](observability-dev-server.md#2-grafana) → [3. Akses dari laptop](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Deploy berikutnya tidak mengganggu monitoring: Prometheus terus scrape `127.0.0.1:8081` (rollback/restart container
+hanya terlihat sebagai jeda singkat di grafik).
