@@ -8,10 +8,29 @@ Terkait di README: [Menjalankan](../README.md#menjalankan) · [Flyway migration]
 [Evidence](../README.md#evidence-deliverable) (contoh kasus DB mati & tafsir Trivy).
 Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, konfigurasi tanpa `.env`, registry Docker Hub) — gejala deploy gagal
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
-Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus & Grafana native, akses via SSH tunnel) — alert/metrics
-→ bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus, Grafana, Loki & Tempo native, akses via SSH tunnel —
+[cara akses Grafana dev](#akses-grafana-dev-server)) — alert/metrics → bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 Actuator dev server **terbuka lengkap** lewat gateway (`GATEWAY_ACTUATOR=full`, kecuali `heapdump`): `http://<DEV_HOST>:8080/actuator/**`
 tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev). Production: default hanya `GET /actuator/health`.
+
+## Akses Grafana dev server
+
+Banyak langkah di runbook ini (tren metrics, log Loki, trace Tempo) dibaca di **Grafana dev**. Grafana hanya listen
+di `127.0.0.1:3000` server → buka SSH tunnel dari laptop, biarkan terminalnya tetap jalan (berhasil = diam tanpa output):
+
+```shell
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N -L 13000:127.0.0.1:3000 -L 19090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
+```
+
+| Buka | Untuk |
+|---|---|
+| http://localhost:13000 (login `admin`) | Grafana dev: dashboard *Book Service*, *Explore* → **Loki** (log) / **Tempo** (trace) |
+| http://localhost:19090/targets | Prometheus dev: status scrape (`book-service`, `node`, `loki`, `tempo`, `alloy`, `prometheus`) |
+
+Port lokal `13000`/`19090` agar tidak bentrok dengan Grafana/Prometheus Compose lokal (`3000`/`9090`). Perintah sengaja
+satu baris (versi multi-baris sering rusak saat disalin). Password `admin` & cara reset:
+[observability-dev langkah 3](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel); ringkasan: [README → Akses Grafana dev server](../README.md#akses-grafana-dev-server).
+Tidak bisa dibuka / login ditolak → baris *Grafana dev tidak bisa dibuka* di tabel di bawah.
 
 ## 1. Tabel diagnosa cepat
 
@@ -25,7 +44,7 @@ tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](obs
 | Route baru di gateway (mis. `/swagger-ui`, `/actuator/...`) tetap 404 setelah ubah file di `gateway/` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf`, `docker compose exec gateway printenv GATEWAY_ACTUATOR` | File di-mount, tapi template belum di-render ulang / nginx belum reload; atau `GATEWAY_ACTUATOR` bukan `full` | `docker compose exec gateway /docker-entrypoint.d/20-envsubst-on-templates.sh && docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`); route yang diekspos: [README → API documentation](../README.md#api-documentation-swagger-ui) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Target Prometheus `book-service` **down** (dev server) | `curl -s 127.0.0.1:9090/api/v1/targets` (kolom `lastError`) | Container `api` mati, endpoint `prometheus` tidak diekspos, port bukan 8081 | [observability langkah 1.4 — Verifikasi](observability-dev-server.md#14-verifikasi) |
-| Grafana dev tidak bisa dibuka / login gagal | `systemctl is-active grafana-server`, `ss -ltn \| grep 3000`, tunnel SSH aktif? | Tunnel belum dibuka / port lokal bentrok (pakai `13000`/`19090`); `ssh: hostname contains invalid characters` = perintah multi-baris rusak saat disalin → pakai versi **satu baris**; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
+| Grafana dev tidak bisa dibuka / login gagal | *(laptop)* terminal tunnel masih jalan? `curl -s localhost:13000/api/health` (`database: ok`); di server `systemctl is-active grafana-server`, `ss -ltn \| grep 3000` | Tunnel belum dibuka / port lokal bentrok (pakai `13000`/`19090`); `ssh: hostname contains invalid characters` = perintah multi-baris rusak saat disalin → pakai versi **satu baris**; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
 | Log dev tidak muncul di Loki (Grafana *Explore*) | `systemctl is-active loki alloy`, `curl -s 127.0.0.1:3100/ready`, `journalctl -u alloy -n 50`, `curl -s 127.0.0.1:12345/metrics \| grep loki_write_dropped` | Alloy tidak bisa baca Docker socket (user `alloy` belum di grup `docker` / belum restart), Loki belum *ready*, label filter salah (container bukan project `sesi12`) | `sudo usermod -aG docker alloy && sudo systemctl restart alloy`; cek target Alloy di http://127.0.0.1:12345 (via tunnel); [observability langkah 6.3](observability-dev-server.md#63-verifikasi). Log sebelum Alloy start memang tidak ada di Loki |
 | Trace tidak muncul di Tempo (dev) | `docker exec sesi12-api-1 printenv OTLP_TRACING_ENABLED OTLP_TRACING_ENDPOINT`, `ss -ltn \| grep 4318`, `curl -s 127.0.0.1:12345/metrics \| grep otelcol_exporter_send_failed_spans`, log `api` berisi `Failed to export spans` | Variable belum di-set / belum redeploy; Alloy start sebelum `docker0` ada (receiver gagal bind `172.17.0.1:4318`); Tempo belum *ready*; span baru belum terindeks (± 1 menit) | Set variable ([observability 7.2](observability-dev-server.md#72-aplikasi-aktifkan-export-span-variable-environment-development)) lalu redeploy; drop-in `After=docker.service` + `sudo systemctl restart alloy`; buka trace per `traceId` dulu ([7.3](observability-dev-server.md#73-verifikasi)) |
 | Port observability terbuka ke internet (`9100`, `3100`, `9096`, `3200`, `4317`, `9095`) | *(laptop)* `curl -m 5 http://<DEV_HOST>:<port>/` harus gagal; di server `ss -ltn` | Default paket: node-exporter, Loki & Tempo listen `0.0.0.0` | [observability 1.5 (node-exporter)](observability-dev-server.md#15-node-exporter-listen-hanya-di-localhost) & [6.2 (Loki)](observability-dev-server.md#62-konfigurasi-dari-repo) & [7.1 (Tempo)](observability-dev-server.md#71-install--konfigurasi) |
@@ -51,7 +70,7 @@ docker stats --no-stream                        # pemakaian CPU/memori vs limit
 Format log JSON (ECS) & cara menelusuri satu request lewat `X-Correlation-Id`: [README → Observability](../README.md#observability).
 
 Di dev server, lihat juga **tren** sebelum & selama insiden (latency, error rate, heap, pool HikariCP) di dashboard
-Grafana *Book Service - Sesi 12* → [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Grafana *Book Service - Sesi 12* → [akses via SSH tunnel](#akses-grafana-dev-server).
 
 Dev server: kondisi aplikasi **saat ini** langsung dari laptop lewat actuator (tanpa SSH, [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)):
 
