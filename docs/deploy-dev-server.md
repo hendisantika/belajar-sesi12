@@ -15,7 +15,8 @@ karena GHCR sangat lambat dari dev server (lihat [langkah 5](#5-registry-image-d
 Terkait di README: [CI/CD & deploy](../README.md#cicd-github-actions) · [Docker image](../README.md#docker-image) ·
 [Perbandingan pull image](../README.md#perbandingan-pull-image-di-dev-server) · [Flyway migration](../README.md#flyway-migration) ·
 [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost) · [API documentation (Swagger UI)](../README.md#api-documentation-swagger-ui).
-Bila deploy gagal: [runbook troubleshooting](troubleshooting.md).
+Bila deploy gagal: [runbook troubleshooting](troubleshooting.md) ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container),
+[diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)); gejala → bagian runbook ada di [langkah 6](#6-deploy).
 
 Perintah di bawah dijalankan **di dev server** (butuh `sudo`). Ganti `<PASSWORD_KUAT>`.
 
@@ -60,6 +61,8 @@ docker run --rm --add-host host.docker.internal:host-gateway \
 
 Harus menampilkan `book_app` dan IP client `172.x.x.x`. Bila `connection refused` → cek langkah 2 (`ss -ltn`);
 bila `no pg_hba.conf entry` → cek baris `pg_hba.conf`; bila *timeout* → firewall host memblokir dari bridge Docker.
+Gejala yang sama setelah deploy muncul sebagai readiness `DOWN` / gateway `504` → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
+(contoh kasus DB mati: [evidence DB down](evidence/troubleshooting-db-down.md)).
 
 ## 4. Konfigurasi & secret di GitHub (TIDAK ada `.env` di server)
 
@@ -212,4 +215,15 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   
 * Nama file migration mengikuti [konvensi Flyway di README](../README.md#flyway-migration).
 * Isi `/actuator/info`: [README → Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
 * Endpoint API & Swagger UI: [README → API documentation](../README.md#api-documentation-swagger-ui) dan [API endpoints](../README.md#api-endpoints).
-* Gagal / unhealthy / pull lambat: [runbook troubleshooting](troubleshooting.md).
+
+Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
+
+| Gejala | Runbook |
+|---|---|
+| `pull gagal (exit 124, timeout)`, langkah *Deploy image* lama | [Kasus 4: pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server) → cek [`DEPLOY_REGISTRY`](#5-registry-image-docker-hub-deploy_registrydockerhub) |
+| `deploy.sh` menolak: variable/secret kosong | [Langkah 4](#4-konfigurasi--secret-di-github-tidak-ada-env-di-server) (environment `development`) |
+| Container `api` tidak *healthy* / restart terus (OOM) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) & [perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container) |
+| Readiness `DOWN` (`db`), gateway `504` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) → ulangi [langkah 3](#3-uji-dari-dalam-network-docker-sebelum-deploy) |
+| Flyway gagal saat start (checksum / versi duplikat / extension) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris Flyway) |
+| Route baru di gateway tetap 404 | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (reload nginx, otomatis di `deploy.sh`) |
+| App lambat / hang / memori naik | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
