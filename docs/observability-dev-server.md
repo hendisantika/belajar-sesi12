@@ -3,6 +3,13 @@
 Deploy CI ke dev server **hanya** menjalankan aplikasi (`api` + `gateway`). Observability stack
 di-install sekali secara manual sebagai service native (systemd), terpisah dari siklus deploy aplikasi.
 
+Terkait di README:
+
+* [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log) & daftar alert rules.
+* [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost): isi `/actuator/info` (versi, commit, JVM, organisasi).
+* [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
+* Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md).
+
 ```
  book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
             ▲ scrape 15s
@@ -27,7 +34,7 @@ Ganti placeholder berikut dengan nilai dev server Anda (sama dengan secret/varia
 curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app sudah jalan
 ```
 
-Bila kosong, deploy aplikasi dulu (workflow CI/CD).
+Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)).
 
 ## 1. Prometheus
 
@@ -173,6 +180,7 @@ ssh -p <DEV_PORT> -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <DEV_USERNAME
 Buka:
 
 * Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
+  (panel & metrics dijelaskan di [README → Observability](../README.md#observability))
 * Prometheus: http://localhost:9090/targets (job `book-service` harus **UP**)
 
 > Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.

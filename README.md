@@ -264,6 +264,9 @@ push/PR ─► build-test ──────────────► image �
 
 Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404).
 
+Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akses via SSH tunnel) →
+[`docs/observability-dev-server.md`](docs/observability-dev-server.md).
+
 Menelusuri satu request:
 
 ```shell
