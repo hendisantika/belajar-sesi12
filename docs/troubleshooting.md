@@ -7,6 +7,8 @@ Terkait di README: [Menjalankan](../README.md#menjalankan) · [Flyway migration]
 [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
 Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, konfigurasi tanpa `.env`, registry Docker Hub) — gejala deploy gagal
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
+Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus & Grafana native, akses via SSH tunnel) — alert/metrics
+→ bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 
 ## 1. Tabel diagnosa cepat
 
@@ -19,6 +21,8 @@ Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, kon
 | `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md), [langkah 2–3](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)); atau ubah `DB_HOST_PORT` |
 | Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
+| Target Prometheus `book-service` **down** (dev server) | `curl -s 127.0.0.1:9090/api/v1/targets` (kolom `lastError`) | Container `api` mati, endpoint `prometheus` tidak diekspos, port bukan 8081 | [observability langkah 1.4 — Verifikasi](observability-dev-server.md#14-verifikasi) |
+| Grafana dev tidak bisa dibuka / login gagal | `systemctl is-active grafana-server`, `ss -ltn \| grep 3000`, tunnel SSH aktif? | Tunnel belum dibuka / port lokal bentrok; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env`, cek firewall |
 | Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...` ([konvensi nama](../README.md#flyway-migration)); dev: `flyway repair` |
 | Hibernate `Schema-validation: missing column` | log startup | Entity berubah tanpa migration | Tambah migration baru (lihat [konvensi di README](../README.md#flyway-migration)) |
@@ -35,6 +39,9 @@ docker compose logs gateway api | grep <correlationId>   # telusuri 1 request
 docker inspect --format '{{json .State.Health}}' sesi12-api-1 | jq   # riwayat healthcheck
 docker stats --no-stream                        # pemakaian CPU/memori vs limit
 ```
+
+Di dev server, lihat juga **tren** sebelum & selama insiden (latency, error rate, heap, pool HikariCP) di dashboard
+Grafana *Book Service - Sesi 12* → [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 
 Filter log JSON dengan `jq`:
 
@@ -62,7 +69,7 @@ GC yang aktif juga terlihat tanpa `jcmd` di `jvm.garbageCollectors` pada
 |---|---|
 | Bean / auto-config tidak aktif | jalankan dengan `--debug` → *conditions report* (`./mvnw spring-boot:run -Dspring-boot.run.arguments=--debug`) |
 | Aplikasi hang / deadlock | `$JCMD Thread.print` beberapa kali, cari thread `BLOCKED` yang sama |
-| Memori naik / GC | `$JCMD GC.heap_info`, metrics `jvm_memory_used_bytes` di Grafana |
+| Memori naik / GC | `$JCMD GC.heap_info`, metrics `jvm_memory_used_bytes` di Grafana (dev: [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 | Koneksi DB bocor | set `DB_LEAK_DETECTION_MS=20000` → HikariCP me-log stack trace koneksi yang tidak dikembalikan |
 | Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja |
 
