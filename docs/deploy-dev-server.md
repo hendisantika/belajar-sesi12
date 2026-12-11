@@ -53,23 +53,43 @@ docker run --rm --add-host host.docker.internal:host-gateway \
 Harus menampilkan `book_app` dan IP client `172.x.x.x`. Bila `connection refused` → cek langkah 2 (`ss -ltn`);
 bila `no pg_hba.conf entry` → cek baris `pg_hba.conf`; bila *timeout* → firewall host memblokir dari bridge Docker.
 
-## 4. `.env` di `/opt/book-service`
+## 4. Konfigurasi & secret di GitHub (TIDAK ada `.env` di server)
 
-```dotenv
-COMPOSE_PROFILES=
-DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db
-DB_NAME=book_db
-DB_USER=book_app
-DB_PASS=<PASSWORD_KUAT>
-```
-
-`COMPOSE_PROFILES` **kosong** → service `db` tidak dijalankan. `DB_HOST_PORT` tidak dipakai lagi.
-
-Bersihkan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong, aman dihapus):
+Kebijakan: **secret tidak disimpan di disk dev server.** Job deploy mengirim konfigurasi lewat
+**stdin SSH** langsung ke proses `deploy.sh` (tidak ditulis ke file, tidak terlihat di `ps`).
+Simpan di GitHub environment **`development`** (dijalankan dari laptop):
 
 ```bash
+REPO=hendisantika/belajar-sesi12
+# Secrets (diminta interaktif, tidak tampil di layar)
+gh secret set DB_PASS                --repo $REPO --env development
+gh secret set GRAFANA_ADMIN_PASSWORD --repo $REPO --env development
+
+# Variables (bukan rahasia)
+gh variable set DB_URL           --repo $REPO --env development --body "jdbc:postgresql://host.docker.internal:5432/book_db"
+gh variable set DB_USER          --repo $REPO --env development --body "book_app"
+gh variable set DB_NAME          --repo $REPO --env development --body "book_db"
+gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # kosong -> tanpa container db
+```
+
+Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
+`deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS`, `GRAFANA_ADMIN_PASSWORD` atau `DB_URL` kosong.
+
+Hapus `.env` lama dan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong):
+
+```bash
+shred -u /opt/book-service/.env 2>/dev/null || rm -f /opt/book-service/.env
 docker rm -f sesi12-db-1 2>/dev/null; docker volume rm sesi12_pgdata 2>/dev/null; true
 ```
+
+> **Catatan:** nilai environment tetap tersimpan di konfigurasi container milik Docker
+> (`/var/lib/docker/containers/*/config.v2.json`, hanya root) dan terlihat lewat `docker inspect`
+> oleh user grup `docker`. Itu sifat environment variable container; yang dihindari di sini adalah
+> file `.env` di folder aplikasi.
+>
+> Di server **jangan** menjalankan `docker compose up` manual (secret tidak ada → container dibuat
+> ulang tanpa password). Redeploy lewat *Actions → CI/CD → Run workflow*. Perintah baca seperti
+> `docker compose ps` / `docker compose logs -f api` aman dipakai.
 
 ## 5. Deploy
 

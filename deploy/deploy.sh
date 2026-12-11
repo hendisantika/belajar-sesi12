@@ -1,26 +1,49 @@
 #!/usr/bin/env bash
 # =====================================================================
-# Dijalankan DI SERVER oleh job "deploy" (GitHub Actions via SSH):
-#   IMAGE=ghcr.io/<owner>/<repo> TAG=<run_number> bash deploy.sh
+# Dijalankan DI SERVER oleh job "deploy" (GitHub Actions via SSH).
 #
-# Prasyarat di server: Docker + Compose plugin, file .env (tidak di-commit),
-# dan `docker login ghcr.io` bila package GHCR private.
-# Menyimpan tag yang sedang jalan agar bisa rollback otomatis bila unhealthy.
+# Konfigurasi & secret TIDAK disimpan di disk server (tidak ada .env):
+# job deploy mengirim baris `export NAMA=nilai` lewat STDIN ssh, lalu
+# skrip ini me-load-nya langsung ke environment proses.
+#
+#   printf 'export IMAGE=...\nexport TAG=...\nexport DB_PASS=...\n' | ssh host 'cd /opt/book-service && bash deploy.sh'
+#
+# Prasyarat di server: Docker + Compose plugin.
+# Menyimpan tag yang sedang jalan (.current-tag) untuk rollback otomatis bila unhealthy.
 # =====================================================================
 set -euo pipefail
-: "${IMAGE:?IMAGE wajib diisi}"
-: "${TAG:?TAG wajib diisi}"
 cd "$(dirname "$0")"
 
-[[ -f .env ]] || { echo "ERROR: .env tidak ditemukan di $(pwd)"; exit 1; }
+# Load konfigurasi dari stdin (hanya bila stdin bukan terminal)
+if [[ ! -t 0 ]]; then
+  # shellcheck disable=SC1091
+  source /dev/stdin
+fi
+
+missing=()
+for v in IMAGE TAG DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD; do
+  [[ -n "${!v:-}" ]] || missing+=("$v")
+done
+# Tanpa profile local-db, DB_URL wajib menunjuk PostgreSQL di host
+if [[ ",${COMPOSE_PROFILES:-}," != *",local-db,"* && -z "${DB_URL:-}" ]]; then
+  missing+=("DB_URL")
+fi
+if (( ${#missing[@]} > 0 )); then
+  echo "ERROR: variabel wajib kosong: ${missing[*]} (set di GitHub Secrets/Variables environment)"
+  exit 1
+fi
+
+if [[ -f .env ]]; then
+  echo "WARNING: $(pwd)/.env ditemukan. Kebijakan: secret tidak disimpan di disk -> hapus file ini."
+fi
 
 PREVIOUS_TAG=$(cat .current-tag 2>/dev/null || true)
-echo ">> Deploy $IMAGE:$TAG (sebelumnya: ${PREVIOUS_TAG:-<none>})"
+echo ">> Deploy $IMAGE:$TAG (sebelumnya: ${PREVIOUS_TAG:-<none>}), profiles='${COMPOSE_PROFILES:-}'"
 
 deploy_tag() {
   export IMAGE TAG="$1"
   docker compose pull api
-  docker compose up -d --no-build --wait --wait-timeout 180
+  docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 }
 
 if deploy_tag "$TAG"; then

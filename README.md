@@ -149,9 +149,11 @@ push/PR ─► build-test ──────────────► image �
   * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
   * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
-  * Di server: Docker + Compose dan file `.env`. Image GHCR public, tidak perlu `docker login`.
+  * Di server cukup Docker + Compose. **Tidak ada `.env` di server**: `DB_PASS` & `GRAFANA_ADMIN_PASSWORD`
+    (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
+    `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR public, tidak perlu `docker login`.
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
-    [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): `COMPOSE_PROFILES=` kosong + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
+    [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` kosong + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
 
 ## Observability
 

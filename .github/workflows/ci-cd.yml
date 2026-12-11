@@ -188,7 +188,28 @@ jobs:
           scp -P "$DEPLOY_PORT" -i ~/.ssh/id_deploy -r docker-compose.yml gateway observability deploy/deploy.sh \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/"
 
+      # Konfigurasi & secret dikirim lewat STDIN ssh -> langsung ke proses deploy.sh.
+      # Tidak ditulis ke file di server dan tidak muncul di command line (ps).
       - name: Deploy image ${{ needs.image.outputs.tag }}
+        env:
+          DB_PASS: ${{ secrets.DB_PASS }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          DB_URL: ${{ vars.DB_URL }}
+          DB_USER: ${{ vars.DB_USER }}
+          DB_NAME: ${{ vars.DB_NAME || 'book_db' }}
+          COMPOSE_PROFILES: ${{ vars.COMPOSE_PROFILES }}
+          TRACING_SAMPLING: ${{ vars.TRACING_SAMPLING || '0.1' }}
+          GATEWAY_HOST_PORT: ${{ vars.GATEWAY_HOST_PORT }}
+          API_HOST_PORT: ${{ vars.API_HOST_PORT }}
+          PROMETHEUS_HOST_PORT: ${{ vars.PROMETHEUS_HOST_PORT }}
+          GRAFANA_HOST_PORT: ${{ vars.GRAFANA_HOST_PORT }}
         run: |
-          ssh -p "$DEPLOY_PORT" -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_DIR' && IMAGE='$IMAGE' TAG='$TAG' bash deploy.sh"
+          {
+            for v in IMAGE TAG COMPOSE_PROFILES DB_URL DB_NAME DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD TRACING_SAMPLING; do
+              printf 'export %s=%q\n' "$v" "${!v}"
+            done
+            for v in GATEWAY_HOST_PORT API_HOST_PORT PROMETHEUS_HOST_PORT GRAFANA_HOST_PORT; do
+              [[ -n "${!v}" ]] && printf 'export %s=%q\n' "$v" "${!v}"
+            done
+          } | ssh -p "$DEPLOY_PORT" -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
+                "cd '$DEPLOY_DIR' && bash deploy.sh"
