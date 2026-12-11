@@ -147,7 +147,7 @@ push/PR ─► build-test ──────────────► image �
 * Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
   * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
-  * Environment `production` dengan *required reviewers* untuk proteksi.
+  * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
   * Di server: Docker + Compose, file `.env`, dan `docker login ghcr.io` bila package private.
 
 ## Observability

@@ -157,14 +157,14 @@ jobs:
   # -------------------------------------------------------------------
   # 3. Deploy via SSH (opsional). Aktifkan dengan repository variable
   #    DEPLOY_ENABLED=true (opsional DEPLOY_DIR, DEPLOY_PORT) + secrets DEPLOY_HOST,
-  #    DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS (ssh-keyscan -p <port> <host>). Environment "production" bisa diberi required reviewer.
+  #    DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS (ssh-keyscan -p <port> <host>). Environment "development" (dev server).
   # -------------------------------------------------------------------
   deploy:
     name: Deploy (SSH)
     needs: image
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    environment: development          # dev server; buat environment "production" terpisah untuk server produksi
     env:
       IMAGE: ${{ needs.image.outputs.image }}
       TAG: ${{ needs.image.outputs.tag }}
