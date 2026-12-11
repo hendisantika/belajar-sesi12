@@ -5,16 +5,18 @@ Prinsip: **mulai dari log, metrics, dan health sebelum menebak.**
 Terkait di README: [Menjalankan](../README.md#menjalankan) · [Flyway migration](../README.md#flyway-migration) ·
 [Docker image](../README.md#docker-image) · [CI/CD](../README.md#cicd-github-actions) · [Observability](../README.md#observability) ·
 [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
+Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, konfigurasi tanpa `.env`, registry Docker Hub) — gejala deploy gagal
+→ bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 
 ## 1. Tabel diagnosa cepat
 
 | Gejala | Cek dengan | Penyebab umum | Perbaikan |
 |---|---|---|---|
-| Container restart terus | `docker compose ps`, `docker logs <c>`, `docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <c>` | OOMKilled (exit 137), env var hilang | Naikkan `deploy.resources.limits.memory` / atur `-XX:MaxRAMPercentage` ([README → Docker image](../README.md#docker-image)), lengkapi `.env` |
-| Health `DOWN` | `curl localhost:8081/actuator/health` | DB belum siap / mati, kredensial salah | `depends_on: condition: service_healthy`, cek `DB_*` di `.env` — lihat [evidence](evidence/troubleshooting-db-down.md) |
+| Container restart terus | `docker compose ps`, `docker logs <c>`, `docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <c>` | OOMKilled (exit 137), env var hilang | Naikkan `deploy.resources.limits.memory` / atur `-XX:MaxRAMPercentage` ([README → Docker image](../README.md#docker-image)), lengkapi `.env` (dev server: variable/secret environment `development`, [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) |
+| Health `DOWN` | `curl localhost:8081/actuator/health` | DB belum siap / mati, kredensial salah | `depends_on: condition: service_healthy`, cek `DB_*` di `.env` — lihat [evidence](evidence/troubleshooting-db-down.md). Dev server (PostgreSQL host): cek `listen_addresses`/`pg_hba` ([langkah 2](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)) lalu uji dari container ([langkah 3](deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy)) |
 | Health menggantung / gateway `504` | `curl -w '%{time_total}'`, log `HikariPool ... request timed out` | `connection-timeout` HikariCP terlalu besar | `DB_CONNECT_TIMEOUT_MS=3000` (default di project ini) |
 | `db` restart terus setelah upgrade image PostgreSQL (mis. 17 → 19) | `docker compose logs db` → *"in 18+, these Docker images are configured to store database data in a format which is compatible with pg_ctlcluster"* | Image 18+ menyimpan data di `/var/lib/postgresql/<versi>/docker`; volume lama di-mount ke `/var/lib/postgresql/data` | Mount volume ke `/var/lib/postgresql`. Data lama **tidak** otomatis ter-upgrade: `pg_dump`/restore atau `pg_upgrade`; lokal cukup `docker compose down -v` |
-| `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md)); atau ubah `DB_HOST_PORT` |
+| `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md), [langkah 2–3](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)); atau ubah `DB_HOST_PORT` |
 | Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env`, cek firewall |
@@ -134,7 +136,7 @@ GC yang aktif juga terlihat tanpa `jcmd` di `jvm.garbageCollectors` pada
 | Masalah | Perbaikan | Lokasi |
 |---|---|---|
 | Pull menggantung | `timeout --kill-after=10 $PULL_TIMEOUT docker compose pull` + retry; atur via variable `DEPLOY_PULL_TIMEOUT` (default 300) & `DEPLOY_PULL_RETRIES` (default 3); job `timeout-minutes: 30` | `deploy/deploy.sh`, `.github/workflows/ci-cd.yml` |
-| GHCR lambat dari server | Variable environment `DEPLOY_REGISTRY=dockerhub` (fallback otomatis ke GHCR bila push Docker Hub dilewati) | `ci-cd.yml` job `deploy` |
+| GHCR lambat dari server | Variable environment `DEPLOY_REGISTRY=dockerhub` (fallback otomatis ke GHCR bila push Docker Hub dilewati) — [cara aktifkan & verifikasi](deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub) | `ci-cd.yml` job `deploy` |
 | 62 MB per deploy | **Layered jar** (`-Djarmode=tools extract --layers --launcher`): layer dependency stabil, yang berubah hanya `application` (~184 kB) + `apk upgrade` (~4 MB) | `Dockerfile` |
 | Deploy tidak perlu untuk docs | `paths-ignore: [docs/**, **.md]` | `ci-cd.yml` |
 
@@ -156,4 +158,5 @@ Ringkasan yang sama ada di [README → Perbandingan pull image di dev server](..
 * Pastikan layer dependency masih dipakai ulang: log deploy harus menunjukkan banyak `Already exists`.
   Bila semua layer diunduh ulang padahal `pom.xml` tidak berubah, cek apakah layered jar masih dipakai di `Dockerfile`.
 * Perubahan `pom.xml` (dependency baru/upgrade) memang mengunduh ulang layer dependency sekali; deploy berikutnya cepat lagi.
-* Jangan menjalankan `docker compose pull`/`up` manual di server tanpa konfigurasi dari pipeline (secret tidak ada di server).
+* Jangan menjalankan `docker compose pull`/`up` manual di server tanpa konfigurasi dari pipeline (secret tidak ada di server,
+  lihat catatan [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)); redeploy lewat *Run workflow* ([langkah 6](deploy-dev-server.md#6-deploy)).
