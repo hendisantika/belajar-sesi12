@@ -10,6 +10,8 @@ Terkait di README:
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
 * Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md) — dokumen ini adalah [langkah 7 (monitoring)](deploy-dev-server.md#7-langkah-berikutnya-monitoring)
   setelah [deploy pertama *healthy*](deploy-dev-server.md#6-deploy).
+* Masalah Prometheus/Grafana dev sendiri (target down, Grafana tidak bisa dibuka/login): [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
+  (baris *Target Prometheus down* & *Grafana dev tidak bisa dibuka*).
 * Masalah aplikasi yang terlihat dari metrics/alert: [runbook troubleshooting](troubleshooting.md)
   ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa)).
 
@@ -96,7 +98,7 @@ for t in json.load(sys.stdin)["data"]["activeTargets"]: print(t["labels"]["job"]
 curl -s 127.0.0.1:9090/api/v1/rules | grep -o '"name":"BookService[A-Za-z]*"'   # 4 alert rules
 ```
 
-Target `book-service` **down**:
+Target `book-service` **down** (ringkasannya juga ada di [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)):
 
 * `lastError` *connection refused* → container `api` mati / belum *healthy*: `docker compose ps` di `/opt/book-service`,
   lalu [runbook: perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container)
@@ -185,6 +187,9 @@ ss -ltn | grep ':3000'                                # 127.0.0.1:3000 saja
 curl -s 127.0.0.1:3000/api/health                     # "database": "ok"
 ```
 
+Service tidak *active* / port tidak listen → `sudo journalctl -u grafana-server -n 50 --no-pager`
+(biasanya salah ketik di `grafana.ini` atau file provisioning). Lihat juga [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat).
+
 ## 3. Akses dari laptop (SSH tunnel)
 
 *(laptop)*
@@ -208,6 +213,8 @@ Membaca sinyal → tindakan:
 | Heap / GC pause naik, restart karena OOM | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (`jcmd GC.heap_info`, `Thread.print`, `VM.flags`) |
 
 > Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.
+> Halaman tidak terbuka atau login `admin` ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*):
+> pastikan tunnel masih jalan dan password di-reset dengan `--config` ([langkah 2.4](#24-start--set-password-admin)).
 
 ## 4. Bersihkan sisa container observability dari deploy lama
 
