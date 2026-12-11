@@ -7,6 +7,8 @@ Terkait di README:
 
 * [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log) & daftar alert rules.
 * [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost): isi `/actuator/info` (versi, commit, JVM, organisasi).
+* [Observability → akses actuator per environment](../README.md#observability): `GATEWAY_ACTUATOR`, `ACTUATOR_EXPOSURE_INCLUDE/EXCLUDE`
+  — dev server `full` (semua endpoint lewat `:8080`), production default `health` saja ([langkah 3.1](#31-actuator-lengkap-lewat-gateway-dev)).
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
 * [Arsitektur](../README.md#arsitektur): diagram lokal (Prometheus/Grafana sebagai container) vs dev server (native + SSH tunnel).
 * [Menjalankan](../README.md#menjalankan): Prometheus & Grafana yang sama via Compose di laptop — cara cepat mencoba dashboard
@@ -22,11 +24,16 @@ Terkait di README:
 
 ```
  book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
-            ▲ scrape 15s
+            ▲ scrape 15s                     │
  Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000)
                                               ▲
  laptop ── ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ──┘   (tidak dibuka ke publik)
+
+ laptop ── http://<DEV_HOST>:8080/actuator/** ── gateway ── api   (dev: GATEWAY_ACTUATOR=full, tanpa tunnel)
 ```
+
+Prometheus & Grafana tetap **hanya lewat SSH tunnel**. Actuator aplikasi di dev server dibuka lengkap lewat gateway
+publik `:8080` (kecuali `heapdump`) → cek cepat tanpa tunnel, lihat [langkah 3.1](#31-actuator-lengkap-lewat-gateway-dev).
 
 Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai *(laptop)*.
 
@@ -44,6 +51,7 @@ Secret/variable koneksi SSH di atas: [deploy-dev-server.md langkah 4](deploy-dev
 
 ```bash
 curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app sudah jalan
+# (laptop) sama, lewat gateway dev:  curl -s http://<DEV_HOST>:8080/actuator/prometheus | grep -m1 books_added_total
 ```
 
 `books_added_total` = metrics bisnis aplikasi ([README → Observability](../README.md#observability)); muncul setelah
@@ -115,7 +123,9 @@ Target `book-service` **down** (ringkasannya juga ada di [runbook: tabel diagnos
 * `lastError` *connection refused* → container `api` mati / belum *healthy*: `docker compose ps` di `/opt/book-service`,
   lalu [runbook: perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container)
   atau [tabel gejala deploy gagal](deploy-dev-server.md#6-deploy).
-* `lastError` *404* → endpoint `prometheus` tidak diekspos (cek `management.endpoints.web.exposure.include`).
+* `lastError` *404* → endpoint `prometheus` tidak diekspos: cek variable `ACTUATOR_EXPOSURE_INCLUDE` (dev `*`, harus
+  mencakup `prometheus`) & `ACTUATOR_EXPOSURE_EXCLUDE` di environment `development`; dari laptop
+  `curl -s -o /dev/null -w '%{http_code}' http://<DEV_HOST>:8080/actuator/prometheus` harus `200`.
 * Port berbeda dari 8081 → samakan target di `/etc/prometheus/prometheus.yml` dengan `API_HOST_PORT`
   (variable environment `development`, [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
@@ -223,15 +233,58 @@ Buka:
 
 Membaca sinyal → tindakan:
 
-| Terlihat di Grafana / alert | Lanjut ke runbook |
-|---|---|
-| `BookServiceDown`, `BookServiceHighErrorRate` (5xx > 5%), readiness DOWN | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (health `DOWN`, DB, gateway `504`) |
-| `BookServiceHighLatencyP95` (> 500 ms), `BookServiceDbPoolExhausted` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (HikariCP timeout) & [perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container) |
-| Heap / GC pause naik, restart karena OOM | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (`jcmd GC.heap_info`, `Thread.print`, `VM.flags`) |
+| Terlihat di Grafana / alert | Cek cepat actuator (dev, [3.1](#31-actuator-lengkap-lewat-gateway-dev)) | Lanjut ke runbook |
+|---|---|---|
+| `BookServiceDown`, `BookServiceHighErrorRate` (5xx > 5%), readiness DOWN | `/actuator/health` (komponen mana yang `DOWN` + detail DB) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (health `DOWN`, DB, gateway `504`) |
+| `BookServiceHighLatencyP95` (> 500 ms), `BookServiceDbPoolExhausted` | `/actuator/metrics/hikaricp.connections.pending`, `/actuator/threaddump` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (HikariCP timeout) & [perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container) |
+| Heap / GC pause naik, restart karena OOM | `/actuator/metrics/jvm.memory.used?tag=area:heap`, `/actuator/info` (GC & flag JVM) | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (`jcmd GC.heap_info`, `Thread.print`, `VM.flags`) |
 
 > Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.
 > Halaman tidak terbuka atau login `admin` ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*):
 > pastikan tunnel masih jalan dan password di-reset dengan `--config` ([langkah 2.4](#24-start--set-password-admin)).
+
+### 3.1 Actuator lengkap lewat gateway (dev)
+
+Dev server memakai `GATEWAY_ACTUATOR=full`, `ACTUATOR_EXPOSURE_INCLUDE=*`, `ACTUATOR_EXPOSURE_EXCLUDE=heapdump`
+(variable environment `development`, [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
+Semua endpoint actuator — kecuali `heapdump` — bisa dibuka dari laptop **tanpa SSH tunnel**:
+
+*(laptop)*
+
+```bash
+H=http://<DEV_HOST>:8080
+curl -s $H/actuator | jq '._links | keys'                       # daftar endpoint
+curl -s $H/actuator/health | jq                                 # status + detail per komponen (db, diskSpace, ...)
+curl -s $H/actuator/info | jq '.app.version, .git.commit.idAbbrev'   # versi (run number) & commit yang sedang jalan
+curl -s "$H/actuator/metrics/jvm.memory.used?tag=area:heap" | jq '.measurements[0].value / 1048576 | floor'   # heap terpakai (MB)
+curl -s $H/actuator/metrics/hikaricp.connections.active | jq '.measurements[0].value / 1048576 | floor'   # heap terpakai (MB)
+curl -s $H/actuator/flyway | jq '.contexts[].flywayBeans.flyway.migrations[] | [.version, .state]'
+curl -s -H 'Accept: text/plain' $H/actuator/threaddump > threaddump.txt   # pengganti jcmd Thread.print
+```
+
+| Endpoint | Kapan dipakai |
+|---|---|
+| `health` | Panel *Service up* turun / alert `BookServiceDown`: lihat komponen yang `DOWN` |
+| `info` | Pastikan versi/commit yang jalan = run deploy terakhir |
+| `metrics/<nama>` | Nilai saat ini satu metric (tanpa buka Grafana); deret waktu tetap di Grafana/Prometheus |
+| `prometheus` | Isi mentah yang di-scrape Prometheus (debug target / metric hilang) |
+| `loggers` | Ubah log level **saat runtime**, tanpa redeploy (lihat di bawah) |
+| `threaddump` | Latency tinggi / hang: cari thread `BLOCKED` / menunggu koneksi HikariCP |
+| `flyway`, `mappings`, `beans`, `conditions`, `configprops`, `env` | Cek migration, route, bean & konfigurasi efektif (nilai rahasia tampil `******`) |
+
+Ubah log level sementara (kembali ke default saat container restart / redeploy):
+
+```bash
+curl -s -X POST -H 'Content-Type: application/json' -d '{"configuredLevel":"DEBUG"}' $H/actuator/loggers/id.autochem   # 204
+curl -s $H/actuator/loggers/id.autochem      # {"configuredLevel":"DEBUG","effectiveLevel":"DEBUG"}
+curl -s -X POST -H 'Content-Type: application/json' -d '{}' $H/actuator/loggers/id.autochem                            # reset
+```
+
+> **Hanya untuk dev.** Endpoint ini terbuka ke siapa saja yang bisa menjangkau `<DEV_HOST>:8080` (tanpa login),
+> termasuk `POST /actuator/loggers`. `heapdump` sengaja dikecualikan karena berisi isi memori JVM (termasuk password DB).
+> Production: **jangan** set ketiga variable di atas → gateway kembali ke default `health` (hanya `GET /actuator/health`,
+> status tanpa detail, `DOWN` → HTTP 503) dan actuator lengkap hanya dari server (`127.0.0.1:8081`) / SSH tunnel.
+> Lihat [README → Observability](../README.md#observability).
 
 ## 4. Bersihkan sisa container observability dari deploy lama
 
