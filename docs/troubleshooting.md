@@ -10,20 +10,23 @@ Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, kon
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus & Grafana native, akses via SSH tunnel) — alert/metrics
 → bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Actuator dev server **terbuka lengkap** lewat gateway (`GATEWAY_ACTUATOR=full`, kecuali `heapdump`): `http://<DEV_HOST>:8080/actuator/**`
+tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev). Production: default hanya `GET /actuator/health`.
 
 ## 1. Tabel diagnosa cepat
 
 | Gejala | Cek dengan | Penyebab umum | Perbaikan |
 |---|---|---|---|
 | Container restart terus | `docker compose ps`, `docker logs <c>`, `docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <c>` | OOMKilled (exit 137), env var hilang | Naikkan `deploy.resources.limits.memory` / atur `-XX:MaxRAMPercentage` ([README → Docker image](../README.md#docker-image)), lengkapi `.env` (dev server: variable/secret environment `development`, [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)). Dev: tren heap (panel *JVM heap used*) & restart (*Uptime*) terlihat di Grafana ([akses](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
-| Health `DOWN` | `curl localhost:8081/actuator/health` (detail; dari luar: `curl <host>:8080/actuator/health` → status per komponen, HTTP 503) | DB belum siap / mati, kredensial salah | `depends_on: condition: service_healthy`, cek `DB_*` di `.env` — lihat [evidence](evidence/troubleshooting-db-down.md). Dev server (PostgreSQL host): cek `listen_addresses`/`pg_hba` ([langkah 2](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)) lalu uji dari container ([langkah 3](deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy)). Dev: alert `BookServiceDown` / `BookServiceHighErrorRate` ([sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
-| Health menggantung / gateway `504` | `curl -w '%{time_total}'`, log `HikariPool ... request timed out` | `connection-timeout` HikariCP terlalu besar | `DB_CONNECT_TIMEOUT_MS=3000` (default di project ini). Dev: alert `BookServiceHighLatencyP95` / `BookServiceDbPoolExhausted` ([sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
+| Health `DOWN` | `curl localhost:8081/actuator/health` (detail). Dari luar: dev `curl <DEV_HOST>:8080/actuator/health` → **detail lengkap** ([3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)); production → status per komponen saja, HTTP 503 | DB belum siap / mati, kredensial salah | `depends_on: condition: service_healthy`, cek `DB_*` di `.env` — lihat [evidence](evidence/troubleshooting-db-down.md). Dev server (PostgreSQL host): cek `listen_addresses`/`pg_hba` ([langkah 2](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)) lalu uji dari container ([langkah 3](deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy)). Dev: alert `BookServiceDown` / `BookServiceHighErrorRate` ([sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
+| Health menggantung / gateway `504` | `curl -w '%{time_total}'`, log `HikariPool ... request timed out`; dev: `curl <DEV_HOST>:8080/actuator/metrics/hikaricp.connections.pending` & `/actuator/threaddump` ([3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) | `connection-timeout` HikariCP terlalu besar | `DB_CONNECT_TIMEOUT_MS=3000` (default di project ini). Dev: alert `BookServiceHighLatencyP95` / `BookServiceDbPoolExhausted` ([sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
 | `db` restart terus setelah upgrade image PostgreSQL (mis. 17 → 19) | `docker compose logs db` → *"in 18+, these Docker images are configured to store database data in a format which is compatible with pg_ctlcluster"* | Image 18+ menyimpan data di `/var/lib/postgresql/<versi>/docker`; volume lama di-mount ke `/var/lib/postgresql/data` | Mount volume ke `/var/lib/postgresql`. Data lama **tidak** otomatis ter-upgrade: `pg_dump`/restore atau `pg_upgrade`; lokal cukup `docker compose down -v` |
 | `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md), [langkah 2–3](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)); atau ubah `DB_HOST_PORT` |
 | Route baru di gateway (mis. `/swagger-ui`, `/actuator/...`) tetap 404 setelah ubah file di `gateway/` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf`, `docker compose exec gateway printenv GATEWAY_ACTUATOR` | File di-mount, tapi template belum di-render ulang / nginx belum reload; atau `GATEWAY_ACTUATOR` bukan `full` | `docker compose exec gateway /docker-entrypoint.d/20-envsubst-on-templates.sh && docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`); route yang diekspos: [README → API documentation](../README.md#api-documentation-swagger-ui) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Target Prometheus `book-service` **down** (dev server) | `curl -s 127.0.0.1:9090/api/v1/targets` (kolom `lastError`) | Container `api` mati, endpoint `prometheus` tidak diekspos, port bukan 8081 | [observability langkah 1.4 — Verifikasi](observability-dev-server.md#14-verifikasi) |
 | Grafana dev tidak bisa dibuka / login gagal | `systemctl is-active grafana-server`, `ss -ltn \| grep 3000`, tunnel SSH aktif? | Tunnel belum dibuka / port lokal bentrok; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
+| Actuator dev 404 lewat `:8080` (mis. `/actuator/env`) | `curl -s <DEV_HOST>:8080/actuator \| jq '._links \| keys'`, `docker compose exec gateway printenv GATEWAY_ACTUATOR` | `GATEWAY_ACTUATOR` bukan `full` → hanya `/actuator/health`; endpoint tidak ada di `ACTUATOR_EXPOSURE_INCLUDE`/ada di `EXCLUDE`; `heapdump` **memang** dikecualikan | Set variable environment `development` ([deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) lalu redeploy (*Run workflow*); daftar endpoint di [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev) |
 | Gateway tidak start: `open() "/etc/nginx/actuator/<x>.conf" failed` | `docker compose logs gateway` | Nilai `GATEWAY_ACTUATOR` salah ketik | Pakai `none`, `health`, atau `full` (variable environment); deploy otomatis rollback |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env` ([tabel port di README → Menjalankan](../README.md#menjalankan)), cek firewall |
 | Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...` ([konvensi nama](../README.md#flyway-migration)); dev: `flyway repair` |
@@ -47,6 +50,15 @@ Format log JSON (ECS) & cara menelusuri satu request lewat `X-Correlation-Id`: [
 Di dev server, lihat juga **tren** sebelum & selama insiden (latency, error rate, heap, pool HikariCP) di dashboard
 Grafana *Book Service - Sesi 12* → [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 
+Dev server: kondisi aplikasi **saat ini** langsung dari laptop lewat actuator (tanpa SSH, [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)):
+
+```shell
+H=http://<DEV_HOST>:8080
+curl -s $H/actuator/health | jq                                     # komponen mana yang DOWN + detail DB
+curl -s $H/actuator/info | jq '.app.version, .git.commit.idAbbrev'  # versi & commit yang sedang jalan
+curl -s $H/actuator/metrics/http.server.requests | jq '.measurements'    # total request, waktu total & max
+```
+
 Filter log JSON dengan `jq`:
 
 ```shell
@@ -69,15 +81,22 @@ Flag JVM image (`MaxRAMPercentage`, `UseG1GC`) dijelaskan di [README → Docker 
 GC yang aktif juga terlihat tanpa `jcmd` di `jvm.garbageCollectors` pada
 [`/actuator/info`](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
 
-| Masalah | Cara |
-|---|---|
-| Bean / auto-config tidak aktif | jalankan dengan `--debug` → *conditions report* (`./mvnw spring-boot:run -Dspring-boot.run.arguments=--debug`) |
-| Aplikasi hang / deadlock | `$JCMD Thread.print` beberapa kali, cari thread `BLOCKED` yang sama; Dev: lihat dulu panel *Latency p50 / p95 / p99* & *HTTP request rate per status* di Grafana ([akses](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
-| Memori naik / GC | `$JCMD GC.heap_info`, metrics `jvm_memory_used_bytes` di Grafana (dev: [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
-| Koneksi DB bocor | set `DB_LEAK_DETECTION_MS=20000` → HikariCP me-log stack trace koneksi yang tidak dikembalikan; Dev: panel *HikariCP connections* (aktif/pending) di Grafana, alert `BookServiceDbPoolExhausted` ([akses](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). |
-| Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja; atau jalankan dari IDE ([README → Menjalankan](../README.md#menjalankan), *Tanpa Docker untuk aplikasi*) |
+Di **dev server** sebagian besar diagnosa bisa tanpa `jcmd` & tanpa SSH, lewat actuator lengkap di gateway
+([observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) — kolom *Dev (actuator)* di bawah, dengan `H=http://<DEV_HOST>:8080`.
 
-> Endpoint actuator `threaddump`/`heapdump`/`env` **sengaja tidak diekspos** (lihat `management.endpoints.web.exposure.include`).
+| Masalah | Cara | Dev (actuator) |
+|---|---|---|
+| Bean / auto-config tidak aktif | jalankan dengan `--debug` → *conditions report* (`./mvnw spring-boot:run -Dspring-boot.run.arguments=--debug`) | `curl -s $H/actuator/conditions`, `$H/actuator/beans`, konfigurasi efektif `$H/actuator/configprops` (rahasia `******`) |
+| Aplikasi hang / deadlock | `$JCMD Thread.print` beberapa kali, cari thread `BLOCKED` yang sama; Dev: lihat dulu panel *Latency p50 / p95 / p99* & *HTTP request rate per status* di Grafana ([akses](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). | `curl -s -H 'Accept: text/plain' $H/actuator/threaddump > td-$(date +%s).txt` beberapa kali dengan jeda |
+| Memori naik / GC | `$JCMD GC.heap_info`, metrics `jvm_memory_used_bytes` di Grafana (dev: [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) | `curl -s "$H/actuator/metrics/jvm.memory.used?tag=area:heap" \| jq`, `$H/actuator/metrics/jvm.gc.pause` |
+| Koneksi DB bocor | set `DB_LEAK_DETECTION_MS=20000` → HikariCP me-log stack trace koneksi yang tidak dikembalikan; Dev: panel *HikariCP connections* (aktif/pending) di Grafana, alert `BookServiceDbPoolExhausted` ([akses](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)). | `$H/actuator/metrics/hikaricp.connections.active` & `.pending` |
+| Butuh log `DEBUG` sementara | ubah `logging.level` lalu redeploy | `curl -X POST -H 'Content-Type: application/json' -d '{"configuredLevel":"DEBUG"}' $H/actuator/loggers/id.autochem`; reset dengan body `{}` (hilang juga saat restart/redeploy) |
+| Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja; atau jalankan dari IDE ([README → Menjalankan](../README.md#menjalankan), *Tanpa Docker untuk aplikasi*) | — |
+
+> Default (production): actuator hanya `health`, `info`, `prometheus` di `127.0.0.1:8081`, dan gateway hanya membuka
+> `GET /actuator/health` tanpa detail. Dev server membuka semuanya (`ACTUATOR_EXPOSURE_INCLUDE=*`, `GATEWAY_ACTUATOR=full`)
+> **kecuali `heapdump`** — berisi isi memori JVM termasuk password DB; untuk analisis heap pakai `$JCMD GC.heap_info`
+> atau `jcmd GC.heap_dump` di server (file tidak keluar dari server). Lihat [README → Observability](../README.md#observability).
 
 ## 4. Kasus: pull image lambat saat deploy (dev server)
 
@@ -169,5 +188,7 @@ Ringkasan yang sama ada di [README → Perbandingan pull image di dev server](..
 * Pastikan layer dependency masih dipakai ulang: log deploy harus menunjukkan banyak `Already exists`.
   Bila semua layer diunduh ulang padahal `pom.xml` tidak berubah, cek apakah layered jar masih dipakai di `Dockerfile`.
 * Perubahan `pom.xml` (dependency baru/upgrade) memang mengunduh ulang layer dependency sekali; deploy berikutnya cepat lagi.
+* Setelah deploy, pastikan versi yang jalan = run terbaru: `curl -s http://<DEV_HOST>:8080/actuator/info | jq .app.version`
+  (dev server, [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
 * Jangan menjalankan `docker compose pull`/`up` manual di server tanpa konfigurasi dari pipeline (secret tidak ada di server,
   lihat catatan [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)); redeploy lewat *Run workflow* ([langkah 6](deploy-dev-server.md#6-deploy)).
