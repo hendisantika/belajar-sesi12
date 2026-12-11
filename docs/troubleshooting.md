@@ -2,11 +2,15 @@
 
 Prinsip: **mulai dari log, metrics, dan health sebelum menebak.**
 
+Terkait di README: [Menjalankan](../README.md#menjalankan) · [Flyway migration](../README.md#flyway-migration) ·
+[Docker image](../README.md#docker-image) · [CI/CD](../README.md#cicd-github-actions) · [Observability](../README.md#observability) ·
+[Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
+
 ## 1. Tabel diagnosa cepat
 
 | Gejala | Cek dengan | Penyebab umum | Perbaikan |
 |---|---|---|---|
-| Container restart terus | `docker compose ps`, `docker logs <c>`, `docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <c>` | OOMKilled (exit 137), env var hilang | Naikkan `deploy.resources.limits.memory` / atur `-XX:MaxRAMPercentage`, lengkapi `.env` |
+| Container restart terus | `docker compose ps`, `docker logs <c>`, `docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <c>` | OOMKilled (exit 137), env var hilang | Naikkan `deploy.resources.limits.memory` / atur `-XX:MaxRAMPercentage` ([README → Docker image](../README.md#docker-image)), lengkapi `.env` |
 | Health `DOWN` | `curl localhost:8081/actuator/health` | DB belum siap / mati, kredensial salah | `depends_on: condition: service_healthy`, cek `DB_*` di `.env` — lihat [evidence](evidence/troubleshooting-db-down.md) |
 | Health menggantung / gateway `504` | `curl -w '%{time_total}'`, log `HikariPool ... request timed out` | `connection-timeout` HikariCP terlalu besar | `DB_CONNECT_TIMEOUT_MS=3000` (default di project ini) |
 | `db` restart terus setelah upgrade image PostgreSQL (mis. 17 → 19) | `docker compose logs db` → *"in 18+, these Docker images are configured to store database data in a format which is compatible with pg_ctlcluster"* | Image 18+ menyimpan data di `/var/lib/postgresql/<versi>/docker`; volume lama di-mount ke `/var/lib/postgresql/data` | Mount volume ke `/var/lib/postgresql`. Data lama **tidak** otomatis ter-upgrade: `pg_dump`/restore atau `pg_upgrade`; lokal cukup `docker compose down -v` |
@@ -14,9 +18,9 @@ Prinsip: **mulai dari log, metrics, dan health sebelum menebak.**
 | Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env`, cek firewall |
-| Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...`; dev: `flyway repair` |
-| Hibernate `Schema-validation: missing column` | log startup | Entity berubah tanpa migration | Tambah migration baru (lihat konvensi di README) |
-| Pipeline gagal di test | Log job CI, artifact `surefire-reports` | Test butuh Docker (Testcontainers) | Pakai runner dengan Docker (`ubuntu-latest`), perbaiki test |
+| Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...` ([konvensi nama](../README.md#flyway-migration)); dev: `flyway repair` |
+| Hibernate `Schema-validation: missing column` | log startup | Entity berubah tanpa migration | Tambah migration baru (lihat [konvensi di README](../README.md#flyway-migration)) |
+| Pipeline gagal di test | Log job CI, artifact `surefire-reports` | Test butuh Docker (Testcontainers) | Pakai runner dengan Docker (`ubuntu-latest`), perbaiki test ([README → CI/CD](../README.md#cicd-github-actions)) |
 | Pipeline gagal di scan | Laporan Trivy di log job | CVE HIGH/CRITICAL di dependency/base image | Upgrade versi (lihat [contoh tafsir finding](evidence/trivy-scan.md)) atau catat risiko di `.trivyignore` |
 | Trivy fs `429 Too Many Requests` | Log job | Maven Central rate limit | Jalankan setelah `mvn verify` dan mount `~/.m2` (sudah di pipeline) |
 
@@ -47,6 +51,10 @@ $JCMD Thread.print      # thread dump (ambil beberapa kali dengan jeda)
 $JCMD GC.heap_info      # kondisi heap & GC
 $JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
 ```
+
+Flag JVM image (`MaxRAMPercentage`, `UseG1GC`) dijelaskan di [README → Docker image](../README.md#docker-image).
+GC yang aktif juga terlihat tanpa `jcmd` di `jvm.garbageCollectors` pada
+[`/actuator/info`](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
 
 | Masalah | Cara |
 |---|---|
@@ -108,7 +116,7 @@ $JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
    di satu layer, berubah setiap ada perubahan kode).
 
 3. **Seberapa cepat registry dari server**: unduh satu layer yang sama ke `/dev/null` dari GHCR & Docker Hub
-   (perintah lengkap di [`deploy-dev-server.md`](deploy-dev-server.md), bagian *Registry & pull image*).
+   (perintah lengkap di [`deploy-dev-server.md` langkah 5 → Ukur ulang kecepatan registry](deploy-dev-server.md#ukur-ulang-kecepatan-registry)).
 
    | Registry | Kecepatan dari dev server |
    |---|---|
@@ -132,6 +140,8 @@ $JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
 
 ### Hasil
 
+Ringkasan yang sama ada di [README → Perbandingan pull image di dev server](../README.md#perbandingan-pull-image-di-dev-server).
+
 | Run | Registry | Image | Durasi pull |
 |---|---|---|---|
 | #24 | GHCR | fat jar | 10 m 24 d (timeout 2×) |
@@ -141,7 +151,8 @@ $JCMD VM.flags          # cek MaxRAMPercentage / MaxHeapSize / UseG1GC efektif
 
 ### Bila terjadi lagi
 
-* Cek ulang kecepatan registry dari server (langkah 3); pindah `DEPLOY_REGISTRY` ke registry yang lebih cepat.
+* Cek ulang kecepatan registry dari server (langkah 3); pindah `DEPLOY_REGISTRY` ke registry yang lebih cepat
+  ([cara ganti & kembali ke GHCR](deploy-dev-server.md#fallback--kembali-ke-ghcr)).
 * Pastikan layer dependency masih dipakai ulang: log deploy harus menunjukkan banyak `Already exists`.
   Bila semua layer diunduh ulang padahal `pom.xml` tidak berubah, cek apakah layered jar masih dipakai di `Dockerfile`.
 * Perubahan `pom.xml` (dependency baru/upgrade) memang mengunduh ulang layer dependency sekali; deploy berikutnya cepat lagi.
