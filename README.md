@@ -52,7 +52,7 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
   laptop ─► :8080/actuator/** ─► gateway ─► api   (dev: GATEWAY_ACTUATOR=full, semua endpoint kecuali heapdump)
 ```
 
-Akses Grafana dev (tunnel port lokal `13000`, login `admin`): [observability-dev langkah 3](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Akses Grafana dev (tunnel port lokal `13000`, login `admin`): [Akses Grafana dev server](#akses-grafana-dev-server).
 Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus, Grafana, Loki, Tempo & Alloy).
 Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prometheus down)? → [runbook troubleshooting](docs/troubleshooting.md).
 
@@ -121,7 +121,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
 
 Prometheus & Grafana di atas hanya untuk lokal (profile `observability`). Di dev server keduanya di-install
-manual dan diakses lewat SSH tunnel → [`docs/observability-dev-server.md`](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+manual dan diakses lewat SSH tunnel → [Akses Grafana dev server](#akses-grafana-dev-server) (port lokal `13000`/`19090` agar tidak bentrok dengan `3000`/`9090` di atas).
 
 Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `.env`.
 Container tidak *healthy* / restart terus? → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat) & [perintah diagnosa container](docs/troubleshooting.md#2-perintah-diagnosa-container).
@@ -378,6 +378,41 @@ Contoh lengkap: [observability-dev langkah 3.1](docs/observability-dev-server.md
 Config gateway adalah **template** ([`gateway/templates/default.conf.template`](gateway/templates/default.conf.template)):
 image nginx me-render `${GATEWAY_*}` saat container start; `deploy.sh` me-render ulang sebelum reload.
 
+### Akses Grafana dev server
+
+Grafana, Prometheus, Loki & Tempo di dev server **hanya listen di `127.0.0.1`** (tidak dibuka ke internet) → akses
+lewat SSH tunnel. Jalankan dari laptop dan **biarkan terminalnya tetap jalan** (berhasil = terminal diam tanpa output,
+tutup dengan `Ctrl+C`):
+
+```shell
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N -L 13000:127.0.0.1:3000 -L 19090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
+```
+
+`<DEV_PORT>`, `<DEV_USERNAME>`, `<DEV_HOST>` = koneksi SSH yang sama dengan pipeline deploy
+([deploy-dev langkah 4](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
+
+| Buka | URL |
+|---|---|
+| Grafana dev (login `admin`) | http://localhost:13000 |
+| Prometheus dev (target harus **UP**) | http://localhost:19090/targets |
+
+* Port lokal `13000`/`19090`, bukan `3000`/`9090`: port itu dipakai Grafana/Prometheus **lokal** dari Docker Compose.
+* Password `admin` di-set saat instalasi ([observability-dev langkah 2.4](docs/observability-dev-server.md#24-start--set-password-admin)), tidak
+  disimpan di repo/GitHub. Lupa → reset di server ([langkah 3](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)).
+* Perintah sengaja **satu baris**: versi multi-baris (`\` di akhir baris) sering rusak saat disalin →
+  `ssh: hostname contains invalid characters`.
+
+| Kebutuhan | Di Grafana |
+|---|---|
+| Dashboard aplikasi | *Dashboards → Sesi 12 → Book Service - Sesi 12* |
+| Log | *Explore* → **Loki** → `{service="api"}` atau `{env="dev"} \| correlationId="<id>"` |
+| Trace | *Explore* → **Tempo** → *Search* / TraceQL `{ resource.service.name = "book-service" }` |
+| Log → trace | baris log Loki → field `traceId` → **Lihat trace di Tempo** |
+| Trace → log | span di Tempo → **Logs for this span** |
+
+Halaman tidak terbuka / login ditolak → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
+(baris *Grafana dev tidak bisa dibuka*).
+
 Dev server: Prometheus, Grafana, Loki, Tempo & Alloy di-install manual (native, localhost-only, akses via SSH tunnel) →
 [`docs/observability-dev-server.md`](docs/observability-dev-server.md):
 
@@ -386,7 +421,7 @@ Dev server: Prometheus, Grafana, Loki, Tempo & Alloy di-install manual (native, 
 | [0. Prasyarat](docs/observability-dev-server.md#0-prasyarat) | app sudah jalan & `/actuator/prometheus` terisi |
 | [1. Prometheus](docs/observability-dev-server.md#1-prometheus) | install apt, scrape `127.0.0.1:8081`, 4 alert rules, listen localhost, retensi 15 hari; [1.5 node-exporter](docs/observability-dev-server.md#15-node-exporter-listen-hanya-di-localhost) hanya `127.0.0.1:9100` (default paket `0.0.0.0`) |
 | [2. Grafana](docs/observability-dev-server.md#2-grafana) | repo resmi Grafana, provisioning datasource & dashboard *Book Service*, password admin |
-| [3. Akses dari laptop](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) | SSH tunnel `3000`/`9090` + tabel *sinyal → tindakan* ke runbook |
+| [3. Akses dari laptop](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) | SSH tunnel port lokal `13000`/`19090`, login & reset password admin + tabel *sinyal → tindakan* ke runbook |
 | [3.1 Actuator lengkap lewat gateway](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev) | `curl <dev-host>:8080/actuator/...` tanpa tunnel: health detail, metrics, loggers, threaddump |
 | [4. Bersihkan sisa container](docs/observability-dev-server.md#4-bersihkan-sisa-container-observability-dari-deploy-lama) | hapus container/volume Prometheus/Grafana dari deploy lama |
 | [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
