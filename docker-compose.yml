@@ -57,6 +57,8 @@ services:
       DB_PASS: ${DB_PASS:-}
       TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}      # false untuk production
+      ACTUATOR_EXPOSURE_INCLUDE: ${ACTUATOR_EXPOSURE_INCLUDE:-health,info,prometheus}   # dev: *
+      ACTUATOR_EXPOSURE_EXCLUDE: ${ACTUATOR_EXPOSURE_EXCLUDE:-}                         # dev: heapdump
       APP_ORGANIZATION: ${APP_ORGANIZATION:-Autochem}  # /actuator/info app.organization.name
     depends_on:
       db:
@@ -84,7 +86,13 @@ services:
     image: nginx:1.29-alpine
     restart: unless-stopped
     volumes:
-      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # template di-render (envsubst ${GATEWAY_*}) ke /etc/nginx/conf.d/default.conf saat container start
+      - ./gateway/templates:/etc/nginx/templates:ro
+      - ./gateway/snippets:/etc/nginx/snippets:ro
+      - ./gateway/actuator:/etc/nginx/actuator:ro
+    environment:
+      NGINX_ENVSUBST_FILTER: "^GATEWAY_"            # hanya ${GATEWAY_*} yang diganti (variable nginx $... aman)
+      GATEWAY_ACTUATOR: ${GATEWAY_ACTUATOR:-health}  # none | health (default, prod) | full (dev)
     depends_on:
       api:
         condition: service_healthy

@@ -93,6 +93,10 @@ gh variable set DB_NAME          --repo $REPO --env development --body "book_db"
 gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # kosong -> tanpa container db
 gh variable set DEPLOY_REGISTRY  --repo $REPO --env development --body "dockerhub"  # pull dari Docker Hub (langkah 5)
 gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem"   # /actuator/info app.organization.name
+# Actuator lengkap lewat gateway (KHUSUS dev; production: biarkan default -> hanya /actuator/health tanpa detail)
+gh variable set GATEWAY_ACTUATOR          --repo $REPO --env development --body "full"
+gh variable set ACTUATOR_EXPOSURE_INCLUDE --repo $REPO --env development --body "*"
+gh variable set ACTUATOR_EXPOSURE_EXCLUDE --repo $REPO --env development --body "heapdump"
 ```
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
@@ -230,15 +234,17 @@ curl -s localhost:8081/actuator/info                  # versi = run number, git 
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   # 200 (SWAGGER_ENABLED=true)
 ```
 
-Health check publik dari laptop (status saja, tanpa detail; `DOWN` → HTTP 503):
+Actuator dari laptop. Dev server memakai `GATEWAY_ACTUATOR=full` → semua endpoint (kecuali `heapdump`) terbuka:
 
 ```bash
-curl -s -w '  HTTP %{http_code}\n' http://<DEV_HOST>:8080/actuator/health
-# {"components":{"db":{"status":"UP"},"livenessState":{"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"}  HTTP 200
+curl -s http://<DEV_HOST>:8080/actuator | jq '._links | keys'      # daftar endpoint
+curl -s http://<DEV_HOST>:8080/actuator/health                      # detail lengkap (db, diskSpace, ...)
+curl -s http://<DEV_HOST>:8080/actuator/info
+curl -s http://<DEV_HOST>:8080/actuator/metrics/http.server.requests
 ```
 
-Detail lengkap & endpoint actuator lain (`info`, `prometheus`) hanya dari server (`127.0.0.1:8081`) atau SSH tunnel
-`ssh -p <DEV_PORT> -N -L 8081:127.0.0.1:8081 <DEV_USERNAME>@<DEV_HOST>`.
+Untuk production **jangan** set ketiga variable actuator: default-nya hanya `GET /actuator/health` (status tanpa
+detail, `DOWN` → HTTP 503) yang terbuka di gateway. Lihat [README → Observability](../README.md#observability).
 
 Uji API publik dari laptop (pagination & dynamic query, format respons di
 [README → Pagination & dynamic query](../README.md#pagination--dynamic-query-get-apibooks)):

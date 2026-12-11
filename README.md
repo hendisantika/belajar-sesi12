@@ -15,7 +15,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 | Materi slide | Implementasi |
 |---|---|
 | Docker multi-stage, non-root, image hygiene | [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore) |
-| Docker Compose: gateway + service + database, tanpa commit secret | [`docker-compose.yml`](docker-compose.yml), [`gateway/nginx.conf`](gateway/nginx.conf), [`.env.example`](.env.example) |
+| Docker Compose: gateway + service + database, tanpa commit secret | [`docker-compose.yml`](docker-compose.yml), [`gateway/templates/default.conf.template`](gateway/templates/default.conf.template), [`.env.example`](.env.example) |
 | CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh), [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (setup dev server) |
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
 | correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
@@ -108,7 +108,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Service | URL |
 |---|---|
 | API lewat gateway | http://localhost:8080/api/books |
-| Health check publik lewat gateway (status saja) | http://localhost:8080/actuator/health |
+| Actuator lewat gateway (default `GATEWAY_ACTUATOR=health`: status saja) | http://localhost:8080/actuator/health |
 | Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
 | Prometheus | http://localhost:9090 |
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
@@ -310,16 +310,34 @@ push/PR ─► build-test ──────────────► image �
 | Log | Profile `docker`: JSON **ECS** (siap ELK/Loki) berisi `correlationId`, `traceId`, `spanId`; gateway nginx juga log JSON |
 | Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis ([alert → tindakan](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 
-Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404), dan hanya di port
-`8081` localhost. Lewat gateway publik `:8080` hanya **`GET /actuator/health`** yang dibuka, diteruskan ke health group
-`public` (`livenessState`, `readinessState`, `db`): status + status per komponen **tanpa detail** (versi DB, disk,
-query validasi). `DOWN` → HTTP **503**, cocok untuk monitor uptime eksternal. `/actuator`, `info`, `prometheus` dan
-`health/*` tetap 404 dari publik.
+**Akses actuator diatur per environment** (tanpa ubah kode), dua lapis:
+
+| Variable | Lapis | Default (production) | Dev server |
+|---|---|---|---|
+| `ACTUATOR_EXPOSURE_INCLUDE` | endpoint yang diekspos aplikasi (port 8081) | `health,info,prometheus` | `*` |
+| `ACTUATOR_EXPOSURE_EXCLUDE` | endpoint yang dikecualikan | *(kosong)* | `heapdump` |
+| `GATEWAY_ACTUATOR` | yang dibuka gateway publik `:8080` | `health` | `full` |
+
+Mode gateway ([`gateway/actuator/`](gateway/actuator)):
+
+* `none` → tidak ada `/actuator` dari publik.
+* `health` → hanya `GET /actuator/health`, diteruskan ke health group `public` (`livenessState`, `readinessState`, `db`):
+  status + status per komponen **tanpa detail** (versi DB, disk, query). `DOWN` → HTTP **503** (monitor uptime eksternal).
+* `full` → semua `/actuator/**` yang diekspos aplikasi (`env`, `configprops`, `loggers`, `metrics`, `threaddump`, ...).
+  **Hanya untuk dev.** `heapdump` tetap dikecualikan karena berisi isi memori (termasuk password DB); nilai di
+  `env`/`configprops` disamarkan (`******`) oleh Spring Boot.
 
 ```shell
 curl -s localhost:8080/actuator/health
 # {"components":{"db":{"status":"UP"},"livenessState":{"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"}
+
+# coba mode dev di laptop
+GATEWAY_ACTUATOR=full ACTUATOR_EXPOSURE_INCLUDE='*' ACTUATOR_EXPOSURE_EXCLUDE=heapdump docker compose up -d
+curl -s localhost:8080/actuator | jq '._links | keys'
 ```
+
+Config gateway adalah **template** ([`gateway/templates/default.conf.template`](gateway/templates/default.conf.template)):
+image nginx me-render `${GATEWAY_*}` saat container start; `deploy.sh` me-render ulang sebelum reload.
 
 Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akses via SSH tunnel) →
 [`docs/observability-dev-server.md`](docs/observability-dev-server.md):

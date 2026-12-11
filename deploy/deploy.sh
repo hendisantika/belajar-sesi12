@@ -63,8 +63,9 @@ deploy_tag() {
   export IMAGE TAG="$1"
   pull_with_retry
   docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
-  # gateway/nginx.conf di-mount (bind mount): container tidak dibuat ulang bila hanya
-  # isi file yang berubah -> validasi lalu reload agar route baru langsung berlaku
+  # Config gateway di-mount (bind mount) & berasal dari template: container tidak dibuat ulang bila
+  # hanya isi file yang berubah -> render ulang template, validasi, lalu reload agar langsung berlaku
+  docker compose exec -T gateway /docker-entrypoint.d/20-envsubst-on-templates.sh
   docker compose exec -T gateway nginx -t
   docker compose exec -T gateway nginx -s reload
 }

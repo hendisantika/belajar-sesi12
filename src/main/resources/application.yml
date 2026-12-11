@@ -62,7 +62,9 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, info, prometheus   # expose seperlunya saja
+        # Default seperlunya (production). Dev server: ACTUATOR_EXPOSURE_INCLUDE=* + ACTUATOR_EXPOSURE_EXCLUDE=heapdump
+        include: ${ACTUATOR_EXPOSURE_INCLUDE:health,info,prometheus}
+        exclude: ${ACTUATOR_EXPOSURE_EXCLUDE:}
   endpoint:
     health:
       probes:
