@@ -4,6 +4,8 @@ import id.autochem.sesi12.entity.Book;
 import id.autochem.sesi12.repository.BookRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -31,6 +33,7 @@ import java.util.Collection;
  * Date: 18/01/19
  * Time: 22.07
  */
+@Tag(name = "Books", description = "CRUD buku")
 @RestController
 @RequestMapping("/api/books")
 public class BookRestController {
@@ -52,6 +55,7 @@ public class BookRestController {
                 .register(meterRegistry);
     }
 
+    @Operation(summary = "Tambah buku")
     @PostMapping
     public ResponseEntity<Book> addBook(@RequestBody Book book) {
         Book saved = repository.save(book);
@@ -60,21 +64,25 @@ public class BookRestController {
         return new ResponseEntity<>(saved, HttpStatus.CREATED);
     }
 
+    @Operation(summary = "Daftar semua buku")
     @GetMapping
     public ResponseEntity<Collection<Book>> getAllBooks() {
         return ResponseEntity.ok(repository.findAll());
     }
 
+    @Operation(summary = "Detail buku berdasarkan id (404 bila tidak ada)")
     @GetMapping("/{id}")
     public ResponseEntity<Book> getBookWithId(@PathVariable Long id) {
         return ResponseEntity.ok(findOrThrow(id));
     }
 
+    @Operation(summary = "Cari buku berdasarkan nama")
     @GetMapping(params = {"name"})
     public ResponseEntity<Collection<Book>> findBookWithName(@RequestParam(value = "name") String name) {
         return ResponseEntity.ok(repository.findByName(name));
     }
 
+    @Operation(summary = "Ubah buku")
     @PutMapping("/{id}")
     public ResponseEntity<Book> updateBookFromDB(@PathVariable("id") long id, @RequestBody Book book) {
         Book currentBook = findOrThrow(id);
@@ -85,6 +93,7 @@ public class BookRestController {
         return ResponseEntity.ok(repository.save(currentBook));
     }
 
+    @Operation(summary = "Hapus buku berdasarkan id")
     @DeleteMapping("/{id}")
     public void deleteBookWithId(@PathVariable Long id) {
         repository.deleteById(id);
@@ -92,6 +101,7 @@ public class BookRestController {
         log.info("Book deleted id={}", id);
     }
 
+    @Operation(summary = "Hapus semua buku")
     @DeleteMapping
     public void deleteAllBooks() {
         long count = repository.count();

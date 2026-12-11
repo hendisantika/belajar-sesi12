@@ -40,6 +40,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 
 * Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
 * PostgreSQL 19 (alpine 3.24) + **Flyway** (`ddl-auto: validate`)
+* springdoc-openapi 3 (Swagger UI / OpenAPI 3)
 * Spring Boot Actuator, Micrometer (Prometheus registry, Tracing Brave)
 * Testcontainers 2 (integration test)
 * Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana
@@ -99,6 +100,17 @@ Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `
 docker compose up -d db
 DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 ```
+
+## API documentation (Swagger UI)
+
+| URL (lewat gateway) | Isi |
+|---|---|
+| http://localhost:8080/swagger-ui/index.html | Swagger UI (alias `/swagger-ui.html`) |
+| http://localhost:8080/v3/api-docs | OpenAPI 3 JSON (hanya `/api/**`) |
+
+* Dibangun dengan **springdoc-openapi 3** (`OpenApiConfig`), server URL relatif `/` agar *Try it out* bekerja di belakang gateway.
+* Matikan untuk production: `SWAGGER_ENABLED=false` (Compose `.env` / GitHub variable `SWAGGER_ENABLED`) → `/swagger-ui` & `/v3/api-docs` 404.
+* Dev server: http://<dev-host>:8080/swagger-ui/index.html
 
 ## API endpoints
 

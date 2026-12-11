@@ -54,6 +54,7 @@ services:
       DB_USER: ${DB_USER:-postgres}
       DB_PASS: ${DB_PASS:-}
       TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}      # false untuk production
     depends_on:
       db:
         condition: service_healthy     # API menunggu PostgreSQL siap

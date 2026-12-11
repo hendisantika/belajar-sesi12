@@ -55,11 +55,18 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             long ms = (System.nanoTime() - start) / 1_000_000;
-            if (!request.getRequestURI().startsWith("/actuator")) {
+            if (isApiRequest(request.getRequestURI())) {
                 log.info("{} {} -> {} ({} ms)", request.getMethod(), request.getRequestURI(), response.getStatus(), ms);
             }
             MDC.remove(MDC_KEY);
         }
+    }
+
+    /**
+     * Log akses hanya untuk API (bukan actuator / aset Swagger UI) agar log tidak bising.
+     */
+    private static boolean isApiRequest(String uri) {
+        return !uri.startsWith("/actuator") && !uri.startsWith("/swagger-ui") && !uri.startsWith("/v3/api-docs");
     }
 
     private String resolve(String incoming) {

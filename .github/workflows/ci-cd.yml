@@ -203,13 +203,14 @@ jobs:
           DB_NAME: ${{ vars.DB_NAME || 'book_db' }}
           COMPOSE_PROFILES: ${{ vars.COMPOSE_PROFILES }}
           TRACING_SAMPLING: ${{ vars.TRACING_SAMPLING || '0.1' }}
+          SWAGGER_ENABLED: ${{ vars.SWAGGER_ENABLED || 'true' }}
           GATEWAY_HOST_PORT: ${{ vars.GATEWAY_HOST_PORT }}
           API_HOST_PORT: ${{ vars.API_HOST_PORT }}
           PROMETHEUS_HOST_PORT: ${{ vars.PROMETHEUS_HOST_PORT }}
           GRAFANA_HOST_PORT: ${{ vars.GRAFANA_HOST_PORT }}
         run: |
           {
-            for v in IMAGE TAG COMPOSE_PROFILES DB_URL DB_NAME DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD TRACING_SAMPLING; do
+            for v in IMAGE TAG COMPOSE_PROFILES DB_URL DB_NAME DB_USER DB_PASS GRAFANA_ADMIN_PASSWORD TRACING_SAMPLING SWAGGER_ENABLED; do
               printf 'export %s=%q\n' "$v" "${!v}"
             done
             for v in GATEWAY_HOST_PORT API_HOST_PORT PROMETHEUS_HOST_PORT GRAFANA_HOST_PORT; do

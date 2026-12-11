@@ -105,6 +105,27 @@ class SpringBootRestApiPostgresqlApplicationTests {
     }
 
     @Test
+    void openApiDocsShouldDescribeOnlyBookApi() throws Exception {
+        HttpResponse<String> docs = get("/v3/api-docs", null);
+
+        assertThat(docs.statusCode()).isEqualTo(200);
+        assertThat(docs.body())
+                .contains("\"title\":\"Book Service API\"")
+                .contains("\"url\":\"/\"")
+                .contains("\"/api/books\"")
+                .contains("\"/api/books/{id}\"")
+                .doesNotContain("\"/actuator");
+    }
+
+    @Test
+    void swaggerUiShouldBeServed() throws Exception {
+        HttpResponse<String> ui = get("/swagger-ui/index.html", null);
+
+        assertThat(ui.statusCode()).isEqualTo(200);
+        assertThat(ui.body()).containsIgnoringCase("swagger");
+    }
+
+    @Test
     void sensitiveActuatorEndpointsShouldNotBeExposed() throws Exception {
         assertThat(get("/actuator/env", null).statusCode()).isEqualTo(404);
         assertThat(get("/actuator/heapdump", null).statusCode()).isEqualTo(404);
