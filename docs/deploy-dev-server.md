@@ -73,6 +73,30 @@ gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # ko
 ```
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
+
+**Registry & pull image.** Dari dev server (idcloudhost), unduhan dari GHCR hanya ~20 KB/s, sedangkan Docker Hub
+~50 MB/s (diukur 11/12/26 dengan layer 62 MB yang sama). Karena itu dev server pull dari Docker Hub:
+
+```bash
+gh variable set DEPLOY_REGISTRY --repo $REPO --env development --body "dockerhub"   # default: ghcr
+# opsional: batas waktu per percobaan pull (detik) & jumlah percobaan
+gh variable set DEPLOY_PULL_TIMEOUT --repo $REPO --env development --body "300"
+gh variable set DEPLOY_PULL_RETRIES --repo $REPO --env development --body "3"
+```
+
+Bila push ke Docker Hub dilewati (secret `DOCKERHUB_TOKEN` kosong), deploy otomatis kembali pull dari GHCR.
+Ukur ulang kecepatan registry dari server (unduh satu layer ke `/dev/null`, tanpa menyimpan apa pun):
+
+```bash
+R=hendisantika/belajar-sesi12
+D='<digest-layer>'    # mis. sha256:d65e121c..., lihat catatan di bawah
+T=$(curl -s "https://ghcr.io/token?scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'GHCR: %{speed_download} B/s\n' "https://ghcr.io/v2/$R/blobs/$D"
+T=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$R:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -sL -m 60 -o /dev/null -H "Authorization: Bearer $T" -w 'Docker Hub: %{speed_download} B/s\n' "https://registry-1.docker.io/v2/$R/blobs/$D"
+```
+
+`<digest-layer>`: digest layer terbesar, mis. dari `docker buildx imagetools inspect --raw <image>@<digest-amd64>` di laptop.
 `deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS`, `GRAFANA_ADMIN_PASSWORD` atau `DB_URL` kosong.
 
 Hapus `.env` lama dan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong):

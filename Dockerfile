@@ -2,7 +2,9 @@
 # =====================================================================
 # Sesi 12 - Docker multi-stage build
 #   Stage build   : JDK + Maven -> compile & package
-#   Stage runtime : hanya JRE + JAR (image kecil, tanpa compiler/source/cache Maven)
+#   Stage runtime : hanya JRE + aplikasi (image kecil, tanpa compiler/source/cache Maven)
+#   Layered jar   : dependency (~58 MB, jarang berubah) dipisah dari kode aplikasi (kecil, berubah
+#                   tiap commit) -> deploy hanya mengunduh layer yang berubah
 # =====================================================================
 
 # ---- build stage ----
@@ -14,6 +16,8 @@ RUN --mount=type=cache,target=/root/.m2 mvn -q -B dependency:go-offline
 COPY src ./src
 # Test dijalankan di CI (butuh Docker untuk Testcontainers), bukan di dalam image build
 RUN --mount=type=cache,target=/root/.m2 mvn -q -B package -DskipTests
+# Pecah fat jar per layer Spring Boot: dependencies, spring-boot-loader, snapshot-dependencies, application
+RUN java -Djarmode=tools -jar target/app.jar extract --layers --launcher --destination target/extracted
 
 # ---- runtime stage (image kecil, tanpa JDK & Maven) ----
 FROM eclipse-temurin:25-jre-alpine AS runtime
@@ -34,7 +38,11 @@ WORKDIR /app
 # lalu buat user non-root
 RUN apk upgrade --no-cache \
  && addgroup -S app && adduser -S app -G app
-COPY --from=build --chown=app:app /src/target/app.jar app.jar
+# Urutan: paling jarang berubah -> paling sering berubah (layer awal tetap ter-cache di registry & server)
+COPY --from=build --chown=app:app /src/target/extracted/dependencies/ ./
+COPY --from=build --chown=app:app /src/target/extracted/spring-boot-loader/ ./
+COPY --from=build --chown=app:app /src/target/extracted/snapshot-dependencies/ ./
+COPY --from=build --chown=app:app /src/target/extracted/application/ ./
 USER app
 
 EXPOSE 8080
@@ -49,4 +57,4 @@ ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \
   CMD wget -qO- http://127.0.0.1:8080/actuator/health/liveness | grep -q '"UP"' || exit 1
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]
