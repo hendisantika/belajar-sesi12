@@ -12,6 +12,11 @@ Container `api` menjangkaunya lewat `host.docker.internal` (= IP bridge `docker0
 Image aplikasi di-pull dari **Docker Hub** (`docker.io/hendisantika/belajar-sesi12:<run_number>`), bukan GHCR,
 karena GHCR sangat lambat dari dev server (lihat [langkah 5](#5-registry-image-docker-hub-deploy_registrydockerhub)).
 
+Terkait di README: [CI/CD & deploy](../README.md#cicd-github-actions) · [Docker image](../README.md#docker-image) ·
+[Perbandingan pull image](../README.md#perbandingan-pull-image-di-dev-server) · [Flyway migration](../README.md#flyway-migration) ·
+[Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost) · [API documentation (Swagger UI)](../README.md#api-documentation-swagger-ui).
+Bila deploy gagal: [runbook troubleshooting](troubleshooting.md).
+
 Perintah di bawah dijalankan **di dev server** (butuh `sudo`). Ganti `<PASSWORD_KUAT>`.
 
 ## 1. Database & user khusus aplikasi
@@ -62,6 +67,9 @@ Kebijakan: **secret tidak disimpan di disk dev server.** Job deploy mengirim kon
 **stdin SSH** langsung ke proses `deploy.sh` (tidak ditulis ke file, tidak terlihat di `ps`).
 Simpan di GitHub environment **`development`** (dijalankan dari laptop):
 
+> Secret/variable koneksi SSH (`DEPLOY_ENABLED`, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PORT`, `DEPLOY_SSH_KEY`,
+> `DEPLOY_KNOWN_HOSTS`) dijelaskan di [README → CI/CD](../README.md#cicd-github-actions); di bawah ini konfigurasi aplikasinya.
+
 ```bash
 REPO=hendisantika/belajar-sesi12
 # Secrets (diminta interaktif, tidak tampil di layar)
@@ -109,11 +117,13 @@ Diukur 11/12/26 dari dev server, mengunduh layer 62 MB yang sama:
 | Docker Hub | ~50 MB/s | ~20 detik (run #26, #27) |
 
 Detail investigasi: [troubleshooting kasus 4](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server).
+Ringkasan per run & efek layered jar: [README → Perbandingan pull image](../README.md#perbandingan-pull-image-di-dev-server)
+(layered jar: [README → Docker image](../README.md#docker-image)).
 
 ### Prasyarat (sekali)
 
 1. Pipeline sudah push ke Docker Hub: variable repository `DOCKERHUB_USERNAME` + secret `DOCKERHUB_TOKEN`
-   (lihat README bagian *CI/CD*). Cek di *Summary* run: ada baris `### Docker Hub: docker.io/...:<run_number>`.
+   (lihat [README → CI/CD](../README.md#cicd-github-actions)). Cek di *Summary* run: ada baris `### Docker Hub: docker.io/...:<run_number>`.
 2. Repository Docker Hub **public**, sehingga server tidak perlu `docker login` (token tidak disimpan di server).
    Cek tanpa login (laptop atau server):
 
@@ -195,4 +205,11 @@ Jalankan workflow (*Actions → CI/CD → Run workflow*, atau push ke `main`). V
 cd /opt/book-service && docker compose ps            # image api: docker.io/hendisantika/belajar-sesi12:<N>
 curl -s localhost:8081/actuator/health/readiness      # db UP
 sudo -u postgres psql -d book_db -c 'select version, script, success from flyway_schema_history;'
+curl -s localhost:8081/actuator/info                  # versi = run number, git commit, JVM, organisasi
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   # 200 (SWAGGER_ENABLED=true)
 ```
+
+* Nama file migration mengikuti [konvensi Flyway di README](../README.md#flyway-migration).
+* Isi `/actuator/info`: [README → Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
+* Endpoint API & Swagger UI: [README → API documentation](../README.md#api-documentation-swagger-ui) dan [API endpoints](../README.md#api-endpoints).
+* Gagal / unhealthy / pull lambat: [runbook troubleshooting](troubleshooting.md).
