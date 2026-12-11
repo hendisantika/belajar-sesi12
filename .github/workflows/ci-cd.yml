@@ -124,7 +124,7 @@ jobs:
         run: docker compose down -v || true
 
       - name: Push image ke GHCR (hanya jika semua lolos)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker push "$IMAGE:$TAG"
@@ -135,7 +135,7 @@ jobs:
       # Docker Hub (opsional): aktif bila variable DOCKERHUB_USERNAME & secret DOCKERHUB_TOKEN diisi.
       # Repository default <username>/belajar-sesi12, override dengan variable DOCKERHUB_REPOSITORY.
       - name: Push image ke Docker Hub (hanya jika semua lolos)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}  # username bukan rahasia -> variable
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -162,7 +162,7 @@ jobs:
   deploy:
     name: Deploy (SSH)
     needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
     env:
