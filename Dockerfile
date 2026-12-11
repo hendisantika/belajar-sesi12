@@ -20,7 +20,10 @@ FROM eclipse-temurin:25-jre-alpine AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
+# URL repo -> GHCR otomatis menautkan package ke repository (akses tulis untuk GITHUB_TOKEN)
+ARG SOURCE=https://github.com/hendisantika/belajar-sesi12
 LABEL org.opencontainers.image.title="book-service" \
+      org.opencontainers.image.source="${SOURCE}" \
       org.opencontainers.image.description="Book REST API - Sesi 12 Docker, CI/CD & Observability" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \

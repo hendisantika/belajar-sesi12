@@ -91,6 +91,7 @@ jobs:
           docker build \
             --build-arg VERSION="$TAG" \
             --build-arg REVISION="$GITHUB_SHA" \
+            --build-arg SOURCE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGE:$TAG" .
 
       - name: Scan image (Trivy, gate HIGH/CRITICAL)
