@@ -36,6 +36,19 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
                      grafana :3000 (dashboard "Book Service - Sesi 12")
 ```
 
+Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di **dev server**:
+
+```
+  internet ─► :8080 gateway ─► api :8081 (127.0.0.1) ─► PostgreSQL 19 di host (host.docker.internal)
+              (container, deploy via pipeline)    ▲
+                                                  │ scrape 15s
+              Prometheus 127.0.0.1:9090 (native) ─┘ ◄── Grafana 127.0.0.1:3000 (native)
+                                                         ▲
+  laptop ── ssh -L 3000 -L 9090 (tunnel) ────────────────┘   (monitoring tidak dibuka ke publik)
+```
+
+Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus & Grafana).
+
 ## Tech stack
 
 * Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
@@ -282,7 +295,12 @@ Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akse
 | [1. Prometheus](docs/observability-dev-server.md#1-prometheus) | install apt, scrape `127.0.0.1:8081`, 4 alert rules, listen localhost, retensi 15 hari |
 | [2. Grafana](docs/observability-dev-server.md#2-grafana) | repo resmi Grafana, provisioning datasource & dashboard *Book Service*, password admin |
 | [3. Akses dari laptop](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) | SSH tunnel `3000`/`9090` + tabel *sinyal → tindakan* ke runbook |
+| [4. Bersihkan sisa container](docs/observability-dev-server.md#4-bersihkan-sisa-container-observability-dari-deploy-lama) | hapus container/volume Prometheus/Grafana dari deploy lama |
 | [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
+
+Verifikasi: [Prometheus (1.4)](docs/observability-dev-server.md#14-verifikasi) (target `book-service` **up**, 4 alert rules) &
+[Grafana (2.5)](docs/observability-dev-server.md#25-verifikasi). Bermasalah → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
+(baris *Target Prometheus down* & *Grafana dev tidak bisa dibuka*).
 
 Menelusuri satu request:
 
