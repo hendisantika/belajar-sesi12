@@ -164,6 +164,7 @@ jobs:
     needs: image
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20                # jangan menggantung sampai default 6 jam
     environment: development          # dev server; buat environment "production" terpisah untuk server produksi
     env:
       IMAGE: ${{ needs.image.outputs.image }}
@@ -181,6 +182,9 @@ jobs:
           echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          # Opsi ssh/scp: tanpa prompt password, deteksi koneksi putus
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n  BatchMode yes\n  ServerAliveInterval 30\n  ServerAliveCountMax 4\n  ConnectTimeout 15\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
 
       - name: Copy compose & config ke server
         run: |

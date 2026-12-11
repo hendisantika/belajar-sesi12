@@ -40,9 +40,24 @@ fi
 PREVIOUS_TAG=$(cat .current-tag 2>/dev/null || true)
 echo ">> Deploy $IMAGE:$TAG (sebelumnya: ${PREVIOUS_TAG:-<none>}), profiles='${COMPOSE_PROFILES:-}'"
 
+# Docker tidak punya timeout untuk pull: koneksi registry yang tersangkut bisa
+# menggantung selamanya. Batasi per percobaan & ulangi.
+pull_with_retry() {
+  local attempt rc max="${PULL_RETRIES:-3}" limit="${PULL_TIMEOUT:-300}"
+  for (( attempt = 1; attempt <= max; attempt++ )); do
+    echo ">> docker compose pull api (percobaan $attempt/$max, timeout ${limit}s)"
+    rc=0
+    timeout --kill-after=10 "$limit" docker compose pull api || rc=$?
+    (( rc == 0 )) && return 0
+    echo ">> pull gagal (exit $rc$( (( rc == 124 )) && echo ', timeout'))"
+    sleep $(( attempt * 5 ))
+  done
+  return 1
+}
+
 deploy_tag() {
   export IMAGE TAG="$1"
-  docker compose pull api
+  pull_with_retry
   docker compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 }
 
