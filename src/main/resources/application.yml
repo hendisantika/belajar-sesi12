@@ -31,6 +31,11 @@ spring:
     open-in-view: false
     show-sql: false
 
+# Versi aplikasi = GitHub run number image (APP_VERSION di-set Dockerfile dari build-arg VERSION).
+# Kosong (mis. jalan dari IDE) -> fallback ke versi build Maven.
+app:
+  version: ${APP_VERSION:}
+
 server:
   port: 8080
   shutdown: graceful
@@ -82,6 +87,7 @@ management:
 info:
   app:
     name: ${spring.application.name}
+    version: ${APP_VERSION:local}
     description: Book REST API - Sesi 12 Docker, CI/CD & Observability
 
 logging:

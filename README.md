@@ -109,6 +109,7 @@ DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 | http://localhost:8080/v3/api-docs | OpenAPI 3 JSON (hanya `/api/**`) |
 
 * Dibangun dengan **springdoc-openapi 3** (`OpenApiConfig`), server URL relatif `/` agar *Try it out* bekerja di belakang gateway.
+* Versi API di Swagger (dan `/actuator/info`) = **GitHub run number image** (`APP_VERSION`, ditanam saat build); build lokal = `local`.
 * Matikan untuk production: `SWAGGER_ENABLED=false` (Compose `.env` / GitHub variable `SWAGGER_ENABLED`) → `/swagger-ui` & `/v3/api-docs` 404.
 * Dev server: http://<dev-host>:8080/swagger-ui/index.html
 

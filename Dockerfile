@@ -40,8 +40,10 @@ USER app
 EXPOSE 8080
 
 # MaxRAMPercentage -> heap mengikuti limit memori container (hindari OOMKilled)
+# APP_VERSION = build-arg VERSION (GitHub run number dari CI) -> versi di Swagger & /actuator/info
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
-    SPRING_PROFILES_ACTIVE=docker
+    SPRING_PROFILES_ACTIVE=docker \
+    APP_VERSION="${VERSION}"
 
 # Liveness probe untuk `docker ps` / Compose (busybox wget tersedia di alpine)
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \

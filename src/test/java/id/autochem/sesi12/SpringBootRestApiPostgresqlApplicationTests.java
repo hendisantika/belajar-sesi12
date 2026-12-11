@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 @Testcontainers
-@SpringBootTest(webEnvironment = RANDOM_PORT)
+@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "APP_VERSION=42")
 class SpringBootRestApiPostgresqlApplicationTests {
 
     @Container
@@ -99,6 +99,7 @@ class SpringBootRestApiPostgresqlApplicationTests {
 
         HttpResponse<String> prometheus = get("/actuator/prometheus", null);
         assertThat(prometheus.statusCode()).isEqualTo(200);
+        assertThat(get("/actuator/info", null).body()).contains("\"version\":\"42\"");
         assertThat(prometheus.body())
                 .contains("books_added_total")
                 .contains("application=\"book-service\"");
@@ -111,6 +112,7 @@ class SpringBootRestApiPostgresqlApplicationTests {
         assertThat(docs.statusCode()).isEqualTo(200);
         assertThat(docs.body())
                 .contains("\"title\":\"Book Service API\"")
+                .contains("\"version\":\"42\"")
                 .contains("\"url\":\"/\"")
                 .contains("\"/api/books\"")
                 .contains("\"/api/books/{id}\"")
