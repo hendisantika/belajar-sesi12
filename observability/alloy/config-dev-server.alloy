@@ -1,0 +1,70 @@
+// =====================================================================
+// Grafana Alloy terinstall NATIVE di dev server (paket apt Grafana).
+// Menyalin ke: /etc/alloy/config.alloy  (lihat docs/observability-dev-server.md langkah 6)
+// Membaca log container project Compose "sesi12" (api & gateway) lewat Docker socket
+// lalu mengirimnya ke Loki lokal (127.0.0.1:3100).
+//
+// Label (kardinalitas rendah): env, service, container, level.
+// correlationId -> structured metadata (bukan label; nilainya unik per request).
+// =====================================================================
+
+discovery.docker "sesi12" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=sesi12"]
+  }
+}
+
+discovery.relabel "sesi12" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "sesi12" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.sesi12.targets
+  relabel_rules = discovery.relabel.sesi12.rules
+  forward_to    = [loki.process.sesi12.receiver]
+}
+
+loki.process "sesi12" {
+  stage.static_labels {
+    values = { env = "dev" }
+  }
+
+  // api: log JSON ECS ({"log":{"level":..},"correlationId":..})
+  // gateway: access log JSON nginx ({"level":..,"correlationId":..})
+  // Baris non-JSON (banner start nginx/JVM) dilewati stage ini tanpa label level.
+  stage.json {
+    expressions = {
+      level         = "log.level || level",
+      correlationId = "correlationId",
+    }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  stage.structured_metadata {
+    values = { correlationId = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}

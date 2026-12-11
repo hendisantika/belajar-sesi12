@@ -1,0 +1,21 @@
+# =====================================================================
+# Datasource Loki untuk Grafana NATIVE di dev server.
+# Menyalin ke: /etc/grafana/provisioning/datasources/loki.yml  (docs/observability-dev-server.md langkah 6)
+# =====================================================================
+apiVersion: 1
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:3100
+    jsonData:
+      maxLines: 1000
+      # Klik nilai correlationId di baris log -> semua log (gateway + api) untuk request yang sama
+      derivedFields:
+        - name: correlationId
+          matcherType: regex
+          matcherRegex: '"correlationId":"([0-9a-zA-Z-]+)"'
+          datasourceUid: loki
+          url: '{env="dev"} | correlationId="${__value.raw}"'
+          urlDisplayLabel: Semua log request ini

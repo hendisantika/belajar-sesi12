@@ -1,4 +1,4 @@
-# Install Prometheus & Grafana di Dev Server (manual)
+# Install Prometheus, Grafana & Loki di Dev Server (manual)
 
 Deploy CI ke dev server **hanya** menjalankan aplikasi (`api` + `gateway`). Observability stack
 di-install sekali secara manual sebagai service native (systemd), terpisah dari siklus deploy aplikasi.
@@ -24,15 +24,17 @@ Terkait di README:
 
 ```
  book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
-            ▲ scrape 15s                     │
- Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000)
-                                              ▲
- laptop ── ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ──┘   (tidak dibuka ke publik)
+            ▲ scrape 15s        node-exporter 127.0.0.1:9100 (metrics OS)
+ Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000) ──► Loki (native, 127.0.0.1:3100)
+                                              ▲                                   ▲ push
+ laptop ── ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ──┘   Alloy (native) ─┘ baca log container api & gateway
+                                                                   (docker.sock)      (tidak dibuka ke publik)
 
  laptop ── http://<DEV_HOST>:8080/actuator/** ── gateway ── api   (dev: GATEWAY_ACTUATOR=full, tanpa tunnel)
 ```
 
-Prometheus & Grafana tetap **hanya lewat SSH tunnel**. Actuator aplikasi di dev server dibuka lengkap lewat gateway
+Prometheus, Grafana, Loki, Alloy & node-exporter **hanya listen di `127.0.0.1`** → akses lewat SSH tunnel (Loki dibuka
+dari Grafana, tidak perlu tunnel sendiri). Actuator aplikasi di dev server dibuka lengkap lewat gateway
 publik `:8080` (kecuali `heapdump`) → cek cepat tanpa tunnel, lihat [langkah 3.1](#31-actuator-lengkap-lewat-gateway-dev).
 
 Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai *(laptop)*.
@@ -129,8 +131,23 @@ Target `book-service` **down** (ringkasannya juga ada di [runbook: tabel diagnos
 * Port berbeda dari 8081 → samakan target di `/etc/prometheus/prometheus.yml` dengan `API_HOST_PORT`
   (variable environment `development`, [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
-> Paket Ubuntu juga memasang `prometheus-node-exporter` (metrics OS di `:9100`). Opsional: tambahkan job
-> `node` dengan target `127.0.0.1:9100` di `prometheus.yml` bila ingin memantau CPU/memori/disk server.
+### 1.5 node-exporter: listen hanya di localhost
+
+Paket Ubuntu `prometheus` ikut memasang `prometheus-node-exporter` (metrics OS: CPU, memori, disk, network) yang
+**default listen di `0.0.0.0:9100`** → terbuka ke internet bila firewall tidak aktif. Batasi ke localhost; Prometheus
+men-scrape-nya lewat job `node` (sudah ada di `prometheus-dev-server.yml`):
+
+```bash
+sudo cp -p /etc/default/prometheus-node-exporter /etc/default/prometheus-node-exporter.bak-$(date +%Y%m%d%H%M)
+sudo sed -i 's|^ARGS=.*|ARGS="--web.listen-address=127.0.0.1:9100"|' /etc/default/prometheus-node-exporter
+sudo systemctl restart prometheus-node-exporter
+ss -ltn | grep ':9100 '                                          # 127.0.0.1:9100 saja
+```
+
+*(laptop)* `curl -m 5 http://<DEV_HOST>:9100/metrics` harus **gagal/timeout**.
+
+Contoh query di Prometheus/Grafana: `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))*100` (CPU %),
+`node_memory_MemAvailable_bytes`, `node_filesystem_avail_bytes{mountpoint="/"}`.
 
 ## 2. Grafana
 
@@ -229,7 +246,8 @@ Buka:
 
 * Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
   (panel & metrics dijelaskan di [README → Observability](../README.md#observability))
-* Prometheus: http://localhost:9090/targets (job `book-service` harus **UP**)
+* Prometheus: http://localhost:9090/targets (job `book-service`, `node`, `loki`, `alloy`, `prometheus` harus **UP**)
+* Log (Loki): Grafana → *Explore* → datasource **Loki** → `{service="api"}` ([langkah 6](#6-loki--alloy-log-container))
 
 Membaca sinyal → tindakan:
 
@@ -301,10 +319,119 @@ rm -rf /opt/book-service/observability
 ## 5. Rollback / uninstall
 
 ```bash
-sudo systemctl disable --now grafana-server prometheus
-sudo apt remove -y grafana prometheus
+sudo systemctl disable --now alloy loki grafana-server prometheus
+sudo apt remove -y alloy loki grafana prometheus
 sudo rm -f /etc/apt/sources.list.d/grafana.list /etc/apt/keyrings/grafana.gpg
 ```
 
 Uninstall tidak memengaruhi aplikasi: container `api` + `gateway` tetap jalan dan deploy berikutnya tetap normal
 ([deploy-dev-server.md langkah 6](deploy-dev-server.md#6-deploy)). Pasang ulang kapan saja dengan mengikuti dokumen ini dari [langkah 0](#0-prasyarat).
+
+## 6. Loki & Alloy (log container)
+
+Log JSON `api` (ECS) & `gateway` (access log nginx) dikirim ke **Loki** oleh **Grafana Alloy**, lalu dicari di
+Grafana (*Explore*). Keduanya service native dari repo apt Grafana yang sama dengan [langkah 2.1](#21-tambah-repository-resmi-grafana--install).
+
+```
+ container api, gateway ──(json-file log)──► Alloy ── discovery.docker (label com.docker.compose.project=sesi12)
+                                               │      label: env, service, container, level
+                                               │      structured metadata: correlationId
+                                               ▼
+                                   Loki 127.0.0.1:3100 (filesystem /var/lib/loki, retensi 15 hari) ◄── Grafana
+```
+
+### 6.1 Install
+
+```bash
+sudo apt-get install -y loki alloy
+```
+
+> Paket `loki` **langsung start** dengan config bawaan yang listen di **`0.0.0.0:3100` & `0.0.0.0:9096`** dan
+> menyimpan data di `/tmp/loki`. Lanjutkan langkah 6.2 segera (atau `sudo systemctl stop loki` dulu).
+
+### 6.2 Konfigurasi dari repo
+
+*(laptop, di folder project)*
+
+```bash
+scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy \
+  observability/loki/loki-dev-server.yaml \
+  observability/alloy/config-dev-server.alloy \
+  observability/grafana/provisioning/datasources/loki-dev-server.yml \
+  observability/prometheus/prometheus-dev-server.yml \
+  <DEV_USERNAME>@<DEV_HOST>:/tmp/
+```
+
+Di server:
+
+```bash
+# Loki: localhost-only, filesystem, retensi 15 hari
+sudo cp -p /etc/loki/config.yml /etc/loki/config.yml.bak-$(date +%Y%m%d%H%M)
+sudo install -d -o loki -g nogroup -m 750 /var/lib/loki
+sudo install -m 644 /tmp/loki-dev-server.yaml /etc/loki/config.yml
+sudo -u loki loki -config.file /etc/loki/config.yml -verify-config
+sudo systemctl restart loki && sudo rm -rf /tmp/loki        # sisa data config bawaan
+
+# Alloy: baca log container lewat Docker socket -> user alloy masuk grup docker
+sudo install -m 644 /tmp/config-dev-server.alloy /etc/alloy/config.alloy
+sudo sed -i 's|^CUSTOM_ARGS=.*|CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"|' /etc/default/alloy
+sudo usermod -aG docker alloy
+sudo systemctl enable --now alloy
+
+# Prometheus: job node, loki, alloy
+sudo cp -p /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.yml.bak-$(date +%Y%m%d%H%M)
+sudo install -m 644 /tmp/prometheus-dev-server.yml /etc/prometheus/prometheus.yml
+promtool check config /etc/prometheus/prometheus.yml && sudo systemctl reload prometheus
+
+# Grafana: datasource Loki (uid loki) + derived field correlationId
+sudo install -m 640 -o root -g grafana /tmp/loki-dev-server.yml /etc/grafana/provisioning/datasources/loki.yml
+sudo systemctl restart grafana-server
+```
+
+> **Grup `docker` = setara root** (bisa menjalankan container apa pun). Ini cara standar Alloy membaca log
+> container; Alloy hanya listen di `127.0.0.1:12345` dan hanya men-discover container project `sesi12`.
+
+| File di repo | Di server | Isi |
+|---|---|---|
+| [`observability/loki/loki-dev-server.yaml`](../observability/loki/loki-dev-server.yaml) | `/etc/loki/config.yml` | listen `127.0.0.1:3100`/`9096`, TSDB v13, retensi 15 hari, structured metadata |
+| [`observability/alloy/config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) | `/etc/alloy/config.alloy` | container `sesi12` → label `env`, `service`, `container`, `level`; `correlationId` sebagai structured metadata |
+| [`observability/grafana/provisioning/datasources/loki-dev-server.yml`](../observability/grafana/provisioning/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | datasource `Loki` + link *Semua log request ini* dari `correlationId` |
+
+### 6.3 Verifikasi
+
+```bash
+systemctl is-active loki alloy                                   # active active
+ss -ltn | grep -E ':(3100|9096|12345) '                          # 127.0.0.1 saja
+curl -s 127.0.0.1:3100/ready                                     # ready
+curl -s 127.0.0.1:3100/loki/api/v1/label/service/values          # ["api","gateway"]
+curl -s 127.0.0.1:12345/metrics | grep -E '^loki_write_(sent|dropped)_entries_total'   # dropped 0
+```
+
+Telusuri satu request end-to-end *(laptop)*:
+
+```bash
+CID=cek-$(date +%s)
+curl -s -o /dev/null -H "X-Correlation-Id: $CID" http://<DEV_HOST>:8080/api/books
+echo $CID     # cari di Grafana Explore → Loki:  {env="dev"} | correlationId="<CID>"
+```
+
+Hasilnya 2 baris: access log `gateway` + log `api` dengan `correlationId` yang sama.
+
+### 6.4 Query LogQL berguna
+
+| Kebutuhan | Query |
+|---|---|
+| Semua log aplikasi | `{service="api"}` |
+| Error & warning | `{env="dev", level=~"ERROR\|WARN"}` |
+| Satu request (gateway + api) | `{env="dev"} \| correlationId="<id>"` — atau klik link *Semua log request ini* di baris log |
+| Request 5xx di gateway | `{service="gateway"} \| json \| status >= 500` |
+| Request lambat (> 0,5 dtk) | `{service="gateway"} \| json \| requestTimeSec > 0.5` |
+| Jumlah log per level (grafik) | `sum by (service, level) (count_over_time({env="dev"}[5m]))` |
+
+Catatan:
+
+* Alloy hanya mengirim log **sejak ia start**; log lama tetap di `docker compose logs`.
+* Container baru setelah deploy (image baru) otomatis ter-discover — tidak perlu ubah Alloy.
+* Baris non-JSON (banner start nginx/JVM) tetap masuk, tanpa label `level`.
+* Log tidak muncul → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Log dev tidak muncul di Loki*).
+
