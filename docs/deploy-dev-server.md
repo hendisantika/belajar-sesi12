@@ -21,7 +21,8 @@ Terkait di README: [CI/CD & deploy](../README.md#cicd-github-actions) · [Docker
 [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost) · [API documentation (Swagger UI)](../README.md#api-documentation-swagger-ui).
 Bila deploy gagal: [runbook troubleshooting](troubleshooting.md) ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container),
 [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)); gejala → bagian runbook ada di [langkah 6](#6-deploy).
-Monitoring (Prometheus & Grafana) **tidak** ikut deploy ini; di-install manual sekali → [`observability-dev-server.md`](observability-dev-server.md).
+Monitoring (Prometheus, Grafana, Loki & Tempo) **tidak** ikut deploy ini; di-install manual sekali → [`observability-dev-server.md`](observability-dev-server.md)
+(akses Grafana dev: [langkah 7.1](#71-akses-grafana-dev)).
 Actuator aplikasi di dev server **terbuka lengkap** lewat gateway `:8080` (konfigurasi di [langkah 4](#4-konfigurasi--secret-di-github-tidak-ada-env-di-server),
 verifikasi di [langkah 6](#6-deploy), pemakaian di [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
 
@@ -309,12 +310,46 @@ Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
 
 ## 7. Langkah berikutnya: monitoring
 
-Setelah deploy pertama *healthy*, pasang Prometheus & Grafana native di dev server (sekali, tidak ikut pipeline):
+Setelah deploy pertama *healthy*, pasang observability native di dev server (sekali, tidak ikut pipeline):
 [`observability-dev-server.md`](observability-dev-server.md) — [0. Prasyarat](observability-dev-server.md#0-prasyarat) → [1. Prometheus](observability-dev-server.md#1-prometheus) →
-[2. Grafana](observability-dev-server.md#2-grafana) → [3. Akses dari laptop](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+[2. Grafana](observability-dev-server.md#2-grafana) → [3. Akses dari laptop](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) →
+[6. Loki & Alloy (log)](observability-dev-server.md#6-loki--alloy-log-container) → [7. Tempo (trace)](observability-dev-server.md#7-tempo-tracing--korelasi-log--trace).
 Target Prometheus down / Grafana tidak bisa dibuka → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
 (baris *Target Prometheus `book-service` down* & *Grafana dev tidak bisa dibuka*).
 Sinyal yang dikumpulkan & alert rules: [README → Observability](../README.md#observability).
 Prometheus & Grafana untuk **tren**; actuator lewat gateway ([observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) untuk nilai **saat ini** tanpa SSH tunnel.
 Deploy berikutnya tidak mengganggu monitoring: Prometheus terus scrape `127.0.0.1:8081` (rollback/restart container
 hanya terlihat sebagai jeda singkat di grafik).
+
+### 7.1 Akses Grafana dev
+
+Grafana, Prometheus, Loki & Tempo hanya listen di `127.0.0.1` server → buka **SSH tunnel** dari laptop (koneksi SSH yang
+sama dengan pipeline, [langkah 4](#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)). Biarkan terminalnya tetap jalan
+(berhasil = diam tanpa output, tutup dengan `Ctrl+C`):
+
+```bash
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N -L 13000:127.0.0.1:3000 -L 19090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
+```
+
+| Buka | URL |
+|---|---|
+| Grafana dev (login `admin`) | http://localhost:13000 |
+| Prometheus dev | http://localhost:19090/targets |
+
+* Port lokal `13000`/`19090` agar tidak bentrok dengan Grafana/Prometheus Compose di laptop (`3000`/`9090`).
+* Password `admin` di-set saat instalasi ([observability langkah 2.4](observability-dev-server.md#24-start--set-password-admin)), tidak ada di
+  repo/GitHub; lupa → reset di server ([observability langkah 3](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)).
+* Perintah sengaja **satu baris**: versi multi-baris sering rusak saat disalin → `ssh: hostname contains invalid characters`.
+
+Cek hasil deploy di Grafana:
+
+| Setelah deploy, cek | Di Grafana |
+|---|---|
+| App naik & menerima request | *Dashboards → Sesi 12 → Book Service - Sesi 12* (panel *Service up*, *Uptime* reset = container baru) |
+| Error saat start | *Explore* → **Loki** → `{service="api", level=~"ERROR\|WARN"}` |
+| Satu request end-to-end | *Explore* → **Loki** → `{env="dev"} \| correlationId="<id>"` → field `traceId` → **Lihat trace di Tempo** |
+| Trace terbaru | *Explore* → **Tempo** → TraceQL `{ resource.service.name = "book-service" }` |
+
+Ringkasan yang sama ada di [README → Akses Grafana dev server](../README.md#akses-grafana-dev-server); tidak bisa dibuka /
+login ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*).
+
