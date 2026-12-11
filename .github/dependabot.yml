@@ -76,6 +76,10 @@ updates:
       # Stay on the Java 25 LTS line
       - dependency-name: "eclipse-temurin"
         update-types: [ "version-update:semver-major" ]
+      # Tag maven memuat versi JDK (mis. 3.10.0-eclipse-temurin-27, non-LTS);
+      # bump minor/major di-upgrade manual bersama java.version
+      - dependency-name: "maven"
+        update-types: [ "version-update:semver-major", "version-update:semver-minor" ]
 
   # Image di docker-compose.yml (postgres, nginx, prometheus, grafana)
   - package-ecosystem: "docker-compose"

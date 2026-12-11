@@ -133,11 +133,15 @@ push/PR ─► build-test ──────────────► image �
            mvn verify (Testcontainers)   docker build -t ghcr.io/..:<sha>          (main + DEPLOY_ENABLED)
            Trivy fs pom.xml (SCA gate)   Trivy image HIGH/CRITICAL (gate)          SSH -> deploy.sh
                                          smoke test Compose (health + log)         rollback bila unhealthy
-                                         push GHCR :<sha> & :latest (main saja)
+                                         push GHCR & Docker Hub :<sha> & :latest (main saja)
 ```
 
 * Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
 * Tag image = 12 karakter commit SHA → mudah rollback.
+* Registry: **GHCR** `ghcr.io/hendisantika/belajar-sesi12` (selalu) dan **Docker Hub** (opsional) — tambahkan secrets
+  `DOCKERHUB_USERNAME` + `DOCKERHUB_TOKEN` (*Docker Hub → Account settings → Personal access tokens*, scope Read & Write).
+  Nama repository default `<username>/belajar-sesi12`, ubah lewat variable `DOCKERHUB_REPOSITORY`.
+  Tanpa secrets, langkah ini dilewati dengan *warning*.
 * Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
   * Variable `DEPLOY_ENABLED=true` (opsional `DEPLOY_DIR`, default `/opt/book-service`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`)
@@ -176,6 +180,6 @@ docker compose logs gateway api | grep 7f3a91
 ## Kriteria selesai
 
 - [x] Stack berjalan (`docker compose ps` → healthy)
-- [ ] Pipeline build & test lulus (lokal: `./mvnw verify` lulus; centang setelah run GitHub Actions hijau)
+- [x] Pipeline build & test lulus ([run #48684495820](https://github.com/hendisantika/belajar-sesi12/actions/runs/48684495820), image ter-push ke GHCR)
 - [x] Health endpoint dan log terverifikasi
 - [x] Artefak di-commit ke repository
