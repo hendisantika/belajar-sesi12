@@ -5,8 +5,9 @@ Container `api` menjangkaunya lewat `host.docker.internal` (= IP bridge `docker0
 
 ```
  internet ─► :8080 gateway ─► api ──(host.docker.internal:5432)──► PostgreSQL 19 di host
-                               │                                    listen: localhost, 172.17.0.1
-                               └── network sesi12_backend (172.16.0.0/12)   pg_hba: 172.16.0.0/12
+             /api/**           │                                    listen: localhost, 172.17.0.1
+             /swagger-ui       └── network sesi12_backend (172.16.0.0/12)   pg_hba: 172.16.0.0/12
+             /actuator/**  (dev: GATEWAY_ACTUATOR=full, kecuali heapdump)
 ```
 
 Gambaran lengkap lokal vs dev server (termasuk Prometheus/Grafana & SSH tunnel): [README → Arsitektur](../README.md#arsitektur).
@@ -21,6 +22,8 @@ Terkait di README: [CI/CD & deploy](../README.md#cicd-github-actions) · [Docker
 Bila deploy gagal: [runbook troubleshooting](troubleshooting.md) ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container),
 [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)); gejala → bagian runbook ada di [langkah 6](#6-deploy).
 Monitoring (Prometheus & Grafana) **tidak** ikut deploy ini; di-install manual sekali → [`observability-dev-server.md`](observability-dev-server.md).
+Actuator aplikasi di dev server **terbuka lengkap** lewat gateway `:8080` (konfigurasi di [langkah 4](#4-konfigurasi--secret-di-github-tidak-ada-env-di-server),
+verifikasi di [langkah 6](#6-deploy), pemakaian di [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
 
 Perintah di bawah dijalankan **di dev server** (butuh `sudo`). Ganti `<PASSWORD_KUAT>`.
 
@@ -98,6 +101,19 @@ gh variable set GATEWAY_ACTUATOR          --repo $REPO --env development --body 
 gh variable set ACTUATOR_EXPOSURE_INCLUDE --repo $REPO --env development --body "*"
 gh variable set ACTUATOR_EXPOSURE_EXCLUDE --repo $REPO --env development --body "heapdump"
 ```
+
+Variable actuator (hanya environment `development`):
+
+| Variable | Nilai dev | Efek | Production (default bila tidak di-set) |
+|---|---|---|---|
+| `GATEWAY_ACTUATOR` | `full` | gateway `:8080` meneruskan semua `/actuator/**` | `health` → hanya `GET /actuator/health`, tanpa detail, `DOWN` → 503 |
+| `ACTUATOR_EXPOSURE_INCLUDE` | `*` | aplikasi mengekspos semua endpoint actuator | `health,info,prometheus` |
+| `ACTUATOR_EXPOSURE_EXCLUDE` | `heapdump` | kecuali `heapdump` (isi memori JVM, termasuk password DB) | *(kosong)* |
+
+Perubahan variable berlaku di deploy berikutnya (*Run workflow*): `deploy.sh` me-render ulang template gateway lalu
+reload nginx; aplikasi dibuat ulang bila env-nya berubah. Detail mode `none`/`health`/`full`:
+[README → Observability](../README.md#observability). Endpoint ini **tanpa autentikasi** — jangan set nilai dev di
+environment `production`.
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
 `PROMETHEUS_HOST_PORT`/`GRAFANA_HOST_PORT` hanya berlaku untuk profile Compose `observability` (tidak dipakai di dev).
@@ -237,11 +253,24 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   
 Actuator dari laptop. Dev server memakai `GATEWAY_ACTUATOR=full` → semua endpoint (kecuali `heapdump`) terbuka:
 
 ```bash
-curl -s http://<DEV_HOST>:8080/actuator | jq '._links | keys'      # daftar endpoint
-curl -s http://<DEV_HOST>:8080/actuator/health                      # detail lengkap (db, diskSpace, ...)
-curl -s http://<DEV_HOST>:8080/actuator/info
-curl -s http://<DEV_HOST>:8080/actuator/metrics/http.server.requests
+H=http://<DEV_HOST>:8080
+curl -s $H/actuator | jq '._links | keys'                     # daftar endpoint
+curl -s $H/actuator/health | jq -c '.status, (.components | keys)'   # "UP" + db, diskSpace, livenessState, ...
+curl -s $H/actuator/info | jq -c '[.app.version, .git.commit.idAbbrev]'   # harus = run number & commit deploy terakhir
+curl -s $H/actuator/metrics/http.server.requests | jq -c '.measurements'
 ```
+
+Cek cepat setelah deploy — status per endpoint:
+
+```bash
+for p in /actuator /actuator/health /actuator/info /actuator/prometheus /actuator/env /actuator/loggers /actuator/heapdump /api/books; do
+  printf '%-22s %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' $H$p)"
+done
+# semua 200, kecuali /actuator/heapdump 404 (sengaja dikecualikan)
+```
+
+Pemakaian endpoint saat diagnosa (metrics, `loggers` runtime, `threaddump`): [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)
+& [runbook: diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (kolom *Dev (actuator)*).
 
 Untuk production **jangan** set ketiga variable actuator: default-nya hanya `GET /actuator/health` (status tanpa
 detail, `DOWN` → HTTP 503) yang terbuka di gateway. Lihat [README → Observability](../README.md#observability).
@@ -268,7 +297,10 @@ Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
 | Readiness `DOWN` (`db`), gateway `504` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) → ulangi [langkah 3](#3-uji-dari-dalam-network-docker-sebelum-deploy) |
 | Flyway gagal saat start (checksum / versi duplikat / extension) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris Flyway) |
 | Route baru di gateway tetap 404 | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (reload nginx, otomatis di `deploy.sh`) |
-| App lambat / hang / memori naik | Dashboard Grafana ([akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) → [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
+| `/actuator/...` 404 lewat `:8080` (selain `heapdump`) | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Actuator dev 404*) → cek variable actuator di [langkah 4](#4-konfigurasi--secret-di-github-tidak-ada-env-di-server) |
+| Gateway gagal start: `open() "/etc/nginx/actuator/<x>.conf" failed` | `GATEWAY_ACTUATOR` salah ketik → `none` / `health` / `full` ([tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)) |
+| `/actuator/info` versi ≠ run terbaru | Deploy gagal & `deploy.sh` rollback ke image lama → lihat log langkah *Deploy image* di run tersebut |
+| App lambat / hang / memori naik | Dashboard Grafana ([akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) / actuator `metrics`, `threaddump` ([3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) → [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
 | Alert Prometheus *firing* | [Tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) |
 
 ## 7. Langkah berikutnya: monitoring
@@ -279,5 +311,6 @@ Setelah deploy pertama *healthy*, pasang Prometheus & Grafana native di dev serv
 Target Prometheus down / Grafana tidak bisa dibuka → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
 (baris *Target Prometheus `book-service` down* & *Grafana dev tidak bisa dibuka*).
 Sinyal yang dikumpulkan & alert rules: [README → Observability](../README.md#observability).
+Prometheus & Grafana untuk **tren**; actuator lewat gateway ([observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) untuk nilai **saat ini** tanpa SSH tunnel.
 Deploy berikutnya tidak mengganggu monitoring: Prometheus terus scrape `127.0.0.1:8081` (rollback/restart container
 hanya terlihat sebagai jeda singkat di grafik).
