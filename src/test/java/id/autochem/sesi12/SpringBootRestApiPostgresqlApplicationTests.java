@@ -118,6 +118,23 @@ class SpringBootRestApiPostgresqlApplicationTests {
     }
 
     @Test
+    void getBooksShouldListAllOrFilterByOptionalName() throws Exception {
+        assertThat(get("/api/books", null).body()).contains("\"Naruto\"").contains("\"One Piece\"");
+
+        HttpResponse<String> filtered = get("/api/books?name=Naruto", null);
+        assertThat(filtered.statusCode()).isEqualTo(200);
+        assertThat(filtered.body()).contains("\"Naruto\"").doesNotContain("\"One Piece\"");
+    }
+
+    @Test
+    void openApiNameParameterShouldBeOptional() throws Exception {
+        String docs = get("/v3/api-docs", null).body();
+
+        assertThat(docs).contains("\"operationId\":\"getBooks\"");
+        assertThat(docs).containsPattern("\"name\":\"name\",\"in\":\"query\",[^}]*\"required\":false");
+    }
+
+    @Test
     void swaggerUiShouldBeServed() throws Exception {
         HttpResponse<String> ui = get("/swagger-ui/index.html", null);
 

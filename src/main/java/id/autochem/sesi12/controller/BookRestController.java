@@ -5,6 +5,7 @@ import id.autochem.sesi12.repository.BookRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,22 +65,22 @@ public class BookRestController {
         return new ResponseEntity<>(saved, HttpStatus.CREATED);
     }
 
-    @Operation(summary = "Daftar semua buku")
+    /**
+     * Satu handler untuk {@code GET /api/books} dan {@code GET /api/books?name=...}:
+     * OpenAPI hanya mengizinkan satu operasi per path + method.
+     */
+    @Operation(summary = "Daftar buku", description = "Tanpa parameter: semua buku. Dengan `name`: buku dengan nama persis sama.")
     @GetMapping
-    public ResponseEntity<Collection<Book>> getAllBooks() {
-        return ResponseEntity.ok(repository.findAll());
+    public ResponseEntity<Collection<Book>> getBooks(
+            @Parameter(description = "Filter nama buku (opsional)", example = "Naruto")
+            @RequestParam(value = "name", required = false) String name) {
+        return ResponseEntity.ok(name == null ? repository.findAll() : repository.findByName(name));
     }
 
     @Operation(summary = "Detail buku berdasarkan id (404 bila tidak ada)")
     @GetMapping("/{id}")
     public ResponseEntity<Book> getBookWithId(@PathVariable Long id) {
         return ResponseEntity.ok(findOrThrow(id));
-    }
-
-    @Operation(summary = "Cari buku berdasarkan nama")
-    @GetMapping(params = {"name"})
-    public ResponseEntity<Collection<Book>> findBookWithName(@RequestParam(value = "name") String name) {
-        return ResponseEntity.ok(repository.findByName(name));
     }
 
     @Operation(summary = "Ubah buku")
