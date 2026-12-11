@@ -240,11 +240,12 @@ Grafana & Prometheus dev **tidak dibuka ke internet** (hanya `127.0.0.1` di serv
 *(laptop)* buka tunnel dan **biarkan terminal ini tetap jalan** selama memakai Grafana:
 
 ```bash
-ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N \
-  -L 13000:127.0.0.1:3000 \
-  -L 19090:127.0.0.1:9090 \
-  <DEV_USERNAME>@<DEV_HOST>
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N -L 13000:127.0.0.1:3000 -L 19090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
 ```
+
+Tunnel berhasil = terminal **diam tanpa output** (normal); tutup dengan `Ctrl+C`. Sengaja satu baris: versi multi-baris
+(`\` di akhir baris) sering rusak saat disalin dari halaman/chat — indentasi tersalin sebagai *non-breaking space* atau
+ada spasi setelah `\` → ssh membacanya sebagai host: `hostname contains invalid characters`.
 
 User, host & port SSH sama dengan yang dipakai pipeline deploy ([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
@@ -280,6 +281,7 @@ Yang bisa dilihat:
 | Trace → log | span di Tempo → **Logs for this span** |
 
 > Halaman tidak terbuka → pastikan terminal tunnel masih jalan (tidak ada error `bind`/`Connection refused`).
+> `ssh: hostname contains invalid characters` → perintah tersalin dengan karakter tersembunyi; ketik ulang / salin versi satu baris di atas.
 > Login `admin` ditolak → reset password di atas (wajib `--config`, agar database Grafana yang dipakai service yang diubah).
 > Detail: [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*).
 
