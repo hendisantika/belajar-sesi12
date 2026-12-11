@@ -1,6 +1,6 @@
-package com.hendisantika.springbootrestapipostgresql.repository;
+package id.autochem.sesi12.repository;
 
-import com.hendisantika.springbootrestapipostgresql.entity.Book;
+import id.autochem.sesi12.entity.Book;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.rest.core.annotation.RepositoryRestResource;
 

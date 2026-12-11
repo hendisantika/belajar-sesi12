@@ -1,4 +1,4 @@
-package com.hendisantika.springbootrestapipostgresql.config;
+package id.autochem.sesi12.config;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

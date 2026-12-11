@@ -1,7 +1,7 @@
-package com.hendisantika.springbootrestapipostgresql;
+package id.autochem.sesi12;
 
-import com.hendisantika.springbootrestapipostgresql.entity.Book;
-import com.hendisantika.springbootrestapipostgresql.repository.BookRepository;
+import id.autochem.sesi12.entity.Book;
+import id.autochem.sesi12.repository.BookRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,7 +27,7 @@ class SpringBootRestApiPostgresqlApplicationTests {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:19-alpine3.24");
 
     private final HttpClient http = HttpClient.newHttpClient();
 

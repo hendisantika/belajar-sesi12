@@ -1,11 +1,11 @@
 # Kasus: Health DOWN karena PostgreSQL mati
 
-Simulasi skenario troubleshooting (slide 19) pada stack Compose lokal, 11/12/2026 07:06 WIB.
+Simulasi skenario troubleshooting (slide 19) pada stack Compose lokal, 11/12/2026 07:10 WIB.
 
 ## 1. Kondisi normal
 ```
 $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8081/actuator/health/readiness
-{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"} HTTP 200 (0.016937s)
+{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"} HTTP 200 (0.006201s)
 ```
 
 ## 2. Inject failure: matikan database
@@ -13,20 +13,20 @@ $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8081/actuator/healt
 $ docker compose stop db
  Container sesi12-db-1 Stopped 
 $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8081/actuator/health/readiness
-{"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"readinessState":{"status":"UP"}},"status":"DOWN"} HTTP 503 (3.037904s)
+{"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"readinessState":{"status":"UP"}},"status":"DOWN"} HTTP 503 (3.028592s)
 $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8081/actuator/health/liveness
-{"status":"UP"} HTTP 200 (0.007512s)
+{"status":"UP"} HTTP 200 (0.004182s)
 $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8080/api/books -H X-Correlation-Id: dbdown01
-{"timestamp":"2026-12-11T00:06:28.329Z","status":500,"error":"Internal Server Error","path":"/api/books"} HTTP 500 (3.012408s)
+{"timestamp":"2026-12-11T00:11:03.284Z","status":500,"error":"Internal Server Error","path":"/api/books"} HTTP 500 (3.019573s)
 ```
 
 Log aplikasi untuk request `dbdown01` (`docker compose logs api | grep dbdown01`, diringkas):
 ```
 WARN error correlationId=dbdown01 | HHH000247: ErrorCode: 0, SQLState: 08001
-WARN error correlationId=dbdown01 | BookHikariPool - Connection is not available, request timed out after 3001ms (total=0, active=0, idle=0, waiting=1)
+WARN error correlationId=dbdown01 | BookHikariPool - Connection is not available, request timed out after 3000ms (total=0, active=0, idle=0, waiting=1)
 WARN error correlationId=dbdown01 | HHH000247: ErrorCode: 0, SQLState: 08001
-WARN error correlationId=dbdown01 | BookHikariPool - Connection is not available, request timed out after 3001ms (total=0, active=0, idle=0, waiting=1)
-INFO CorrelationIdFilter correlationId=dbdown01 | GET /api/books -> 500 (3006 ms)
+WARN error correlationId=dbdown01 | BookHikariPool - Connection is not available, request timed out after 3000ms (total=0, active=0, idle=0, waiting=1)
+INFO CorrelationIdFilter correlationId=dbdown01 | GET /api/books -> 500 (3012 ms)
 ```
 
 ## 3. Perbaikan: nyalakan kembali database
@@ -34,7 +34,7 @@ INFO CorrelationIdFilter correlationId=dbdown01 | GET /api/books -> 500 (3006 ms
 $ docker compose start db
  Container sesi12-db-1 Started 
 $ curl -s -w " HTTP %{http_code} (%{time_total}s)" localhost:8081/actuator/health/readiness
-{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"} HTTP 200 (0.004926s)
+{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"} HTTP 200 (0.005722s)
 ```
 
 ## Analisis

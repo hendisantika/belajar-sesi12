@@ -1,4 +1,4 @@
-package com.hendisantika.springbootrestapipostgresql.entity;
+package id.autochem.sesi12.entity;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;

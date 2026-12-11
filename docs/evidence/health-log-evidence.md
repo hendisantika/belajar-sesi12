@@ -1,15 +1,15 @@
 # Evidence Sesi 12 — Health, Metrics & Log
 
-Diambil: 11/12/2026 07:06 WIB dari `docker compose up -d --build` (Docker 29.10.1).
+Diambil: 11/12/2026 07:10 WIB dari `docker compose up -d --build` (Docker 29.10.1).
 
 ## 1. Status container (`docker compose ps`)
 ```
 SERVICE      IMAGE                    STATUS
-api          book-service:local       Up 28 seconds (healthy)
-db           postgres:17-alpine       Up 33 seconds (healthy)
-gateway      nginx:1.29-alpine        Up 17 seconds (healthy)
-grafana      grafana/grafana:12.1.1   Up 27 seconds
-prometheus   prom/prometheus:v3.5.0   Up 28 seconds
+api          book-service:local       Up 29 seconds (healthy)
+db           postgres:19-alpine3.24   Up 35 seconds (healthy)
+gateway      nginx:1.29-alpine        Up 18 seconds (healthy)
+grafana      grafana/grafana:12.1.1   Up 29 seconds
+prometheus   prom/prometheus:v3.5.0   Up 29 seconds
 ```
 
 ## 2. Image runtime: ukuran, user non-root, health status
@@ -26,7 +26,7 @@ healthy
 ## 3. Health endpoint
 ```
 $ curl -s localhost:8081/actuator/health
-{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"diskSpace":{"details":{"total":269426429952,"free":202822356992,"threshold":10485760,"path":"/app/.","exists":true},"status":"UP"},"livenessState":{"status":"UP"},"ping":{"status":"UP"},"readinessState":{"status":"UP"},"ssl":{"details":{"expiringChains":[],"invalidChains":[],"validChains":[]},"status":"UP"}},"groups":["liveness","readiness"],"status":"UP"}
+{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"diskSpace":{"details":{"total":269426429952,"free":202662346752,"threshold":10485760,"path":"/app/.","exists":true},"status":"UP"},"livenessState":{"status":"UP"},"ping":{"status":"UP"},"readinessState":{"status":"UP"},"ssl":{"details":{"expiringChains":[],"invalidChains":[],"validChains":[]},"status":"UP"}},"groups":["liveness","readiness"],"status":"UP"}
 $ curl -s localhost:8081/actuator/health/liveness
 {"status":"UP"}
 $ curl -s localhost:8081/actuator/health/readiness
@@ -55,32 +55,32 @@ Request lewat gateway (nginx) → book-service → PostgreSQL:
 $ curl -si -X POST localhost:8080/api/books -H 'X-Correlation-Id: 7f3a91' -H 'Content-Type: application/json' -d '{"name":"Boruto","description":"Next generation","tags":["manga","ninja"]}'
 HTTP/1.1 201 
 X-Correlation-Id: 7f3a91
-{"name":"Boruto","description":"Next generation","tags":["manga","ninja"],"createdAt":"2026-12-11T00:06:16.246530Z","id":52,"updatedAt":"2026-12-11T00:06:16.246553Z"}
+{"name":"Boruto","description":"Next generation","tags":["manga","ninja"],"createdAt":"2026-12-11T00:10:51.524601Z","id":52,"updatedAt":"2026-12-11T00:10:51.524621Z"}
 
 $ curl -si localhost:8080/api/books/999999   # tanpa header -> gateway membuat correlationId ($request_id)
 HTTP/1.1 404 
-X-Correlation-Id: 6a438825cda68de31db521bfe14569e8
+X-Correlation-Id: 3978f58ee76af47ac48adfb03f402744
 ```
 
 Cari di log semua service: `docker compose logs gateway api | grep 7f3a91`
 ```
-{"service":"gateway","time":"2026-12-11T00:06:16+00:00","level":"INFO","correlationId":"7f3a91","method":"POST","uri":"/api/books","status":201,"requestTimeSec":0.027,"upstream":"172.25.0.3:8080","upstreamTimeSec":"0.028"}
-{"@timestamp":"2026-12-11T00:06:16.253394967Z","log":{"level":"INFO","logger":"com.hendisantika.springbootrestapipostgresql.controller.BookRestController"},"process":{"pid":1,"thread":{"name":"http-nio-8080-exec-6"}},"service":{"name":"book-service","version":"0.0.1-SNAPSHOT","environment":"docker"},"message":"Book created id=52 name=Boruto","correlationId":"7f3a91","traceId":"6b1b3e7897abd47fb9b657e4fe884cb2","spanId":"b9b657e4fe884cb2","ecs":{"version":"8.11"}}
-{"@timestamp":"2026-12-11T00:06:16.254774800Z","log":{"level":"INFO","logger":"com.hendisantika.springbootrestapipostgresql.config.CorrelationIdFilter"},"process":{"pid":1,"thread":{"name":"http-nio-8080-exec-6"}},"service":{"name":"book-service","version":"0.0.1-SNAPSHOT","environment":"docker"},"message":"POST /api/books -> 201 (26 ms)","correlationId":"7f3a91","ecs":{"version":"8.11"}}
+{"@timestamp":"2026-12-11T00:10:51.539293303Z","log":{"level":"INFO","logger":"id.autochem.sesi12.controller.BookRestController"},"process":{"pid":1,"thread":{"name":"http-nio-8080-exec-4"}},"service":{"name":"book-service","version":"0.0.1-SNAPSHOT","environment":"docker"},"message":"Book created id=52 name=Boruto","correlationId":"7f3a91","traceId":"6b1b3f8bba79de961295577b068ad905","spanId":"1295577b068ad905","ecs":{"version":"8.11"}}
+{"@timestamp":"2026-12-11T00:10:51.543047886Z","log":{"level":"INFO","logger":"id.autochem.sesi12.config.CorrelationIdFilter"},"process":{"pid":1,"thread":{"name":"http-nio-8080-exec-4"}},"service":{"name":"book-service","version":"0.0.1-SNAPSHOT","environment":"docker"},"message":"POST /api/books -> 201 (51 ms)","correlationId":"7f3a91","ecs":{"version":"8.11"}}
+{"service":"gateway","time":"2026-12-11T00:10:51+00:00","level":"INFO","correlationId":"7f3a91","method":"POST","uri":"/api/books","status":201,"requestTimeSec":0.053,"upstream":"172.25.0.3:8080","upstreamTimeSec":"0.052"}
 ```
 
 Contoh satu baris log JSON (ECS) dari book-service, diformat:
 ```json
 {
-    "@timestamp": "2026-12-11T00:06:16.253394967Z",
+    "@timestamp": "2026-12-11T00:10:51.539293303Z",
     "log": {
         "level": "INFO",
-        "logger": "com.hendisantika.springbootrestapipostgresql.controller.BookRestController"
+        "logger": "id.autochem.sesi12.controller.BookRestController"
     },
     "process": {
         "pid": 1,
         "thread": {
-            "name": "http-nio-8080-exec-6"
+            "name": "http-nio-8080-exec-4"
         }
     },
     "service": {
@@ -90,8 +90,8 @@ Contoh satu baris log JSON (ECS) dari book-service, diformat:
     },
     "message": "Book created id=52 name=Boruto",
     "correlationId": "7f3a91",
-    "traceId": "6b1b3e7897abd47fb9b657e4fe884cb2",
-    "spanId": "b9b657e4fe884cb2",
+    "traceId": "6b1b3f8bba79de961295577b068ad905",
+    "spanId": "1295577b068ad905",
     "ecs": {
         "version": "8.11"
     }

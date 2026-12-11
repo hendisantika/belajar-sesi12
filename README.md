@@ -3,7 +3,7 @@
 [![CI/CD](https://github.com/hendisantika/belajar-sesi12/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/hendisantika/belajar-sesi12/actions/workflows/ci-cd.yml)
 ![Java](https://img.shields.io/badge/Java-25-orange?logo=openjdk)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-brightgreen?logo=springboot)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue?logo=postgresql)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19-blue?logo=postgresql)
 ![Flyway](https://img.shields.io/badge/Flyway-12-red?logo=flyway)
 
 **Spring Boot Training — Modul 03 · Sesi 12: Docker, CI/CD & Production Observability.**
@@ -18,7 +18,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 | Docker Compose: gateway + service + database, tanpa commit secret | [`docker-compose.yml`](docker-compose.yml), [`gateway/nginx.conf`](gateway/nginx.conf), [`.env.example`](.env.example) |
 | CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh) |
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
-| correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/com/hendisantika/springbootrestapipostgresql/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
+| correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
 | Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) |
 | Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md) |
 | **Deliverable: health/log evidence** | [`docs/evidence/`](docs/evidence) |
@@ -27,7 +27,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 
 ```
              :8080                  :8081 (localhost)
-  client ──► gateway (nginx) ──► api / book-service ──► db (PostgreSQL 17)
+  client ──► gateway (nginx) ──► api / book-service ──► db (PostgreSQL 19 (alpine 3.24))
              X-Correlation-Id      Flyway, Actuator,        volume pgdata
              access log JSON       log JSON (ECS)
                                         ▲
@@ -39,7 +39,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 ## Tech stack
 
 * Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
-* PostgreSQL 17 + **Flyway** (`ddl-auto: validate`)
+* PostgreSQL 19 (alpine 3.24) + **Flyway** (`ddl-auto: validate`)
 * Spring Boot Actuator, Micrometer (Prometheus registry, Tracing Brave)
 * Testcontainers 2 (integration test)
 * Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana

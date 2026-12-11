@@ -16,4 +16,4 @@ logging:
         name: ${spring.application.name}
         environment: docker
   level:
-    com.hendisantika: INFO
+    id.autochem: INFO

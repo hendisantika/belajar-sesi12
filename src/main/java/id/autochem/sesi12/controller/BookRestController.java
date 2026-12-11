@@ -1,7 +1,7 @@
-package com.hendisantika.springbootrestapipostgresql.controller;
+package id.autochem.sesi12.controller;
 
-import com.hendisantika.springbootrestapipostgresql.entity.Book;
-import com.hendisantika.springbootrestapipostgresql.repository.BookRepository;
+import id.autochem.sesi12.entity.Book;
+import id.autochem.sesi12.repository.BookRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;

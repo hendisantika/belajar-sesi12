@@ -9,14 +9,15 @@ name: ${COMPOSE_PROJECT_NAME:-sesi12}
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine3.24
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-book_db}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASS:?DB_PASS wajib diisi di .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18+: mount di /var/lib/postgresql (data di subfolder per versi, mis. 19/docker)
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
