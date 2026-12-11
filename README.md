@@ -20,7 +20,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
 | correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
 | Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) |
-| Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md) |
+| Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md): [diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](docs/troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [kasus pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | **Deliverable: health/log evidence** | [`docs/evidence/`](docs/evidence) |
 
 ## Arsitektur
@@ -56,6 +56,7 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 | `V1_11122026_0645__create_book_and_tag_table.sql` | sequence `book_seq`, tabel `book`, `tag` |
 | `V2_11122026_0646__add_audit_columns_and_name_index.sql` | kolom `created_at`/`updated_at`, index `name` |
 | `V3_11122026_0647__insert_sample_books.sql` | data contoh |
+| `V4_11122026_1250__add_trigram_index_for_book_search.sql` | extension `pg_trgm`, index GIN trigram `name`/`description`, index `tag` (dynamic query) |
 
 * Flyway mengubah `_` di bagian versi menjadi titik → `V1_11122026_0645` dibaca sebagai versi **`1.11122026.0645`**.
   Angka `x` di depan menentukan urutan, tanggal & jam menjadi penanda kapan migration dibuat.
@@ -63,6 +64,7 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 * Migration yang **sudah dijalankan tidak boleh diedit** (checksum akan gagal divalidasi). Perubahan skema = file baru
   dengan `x` berikutnya, misal `V4_12122026_0900__add_isbn_column.sql`.
 * Hibernate hanya `validate`; skema 100% dikelola Flyway.
+* Flyway gagal saat start / `Schema-validation: missing column` → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat).
 
 ## Menjalankan
 
@@ -93,6 +95,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
 
 Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `.env`.
+Container tidak *healthy* / restart terus? → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat) & [perintah diagnosa container](docs/troubleshooting.md#2-perintah-diagnosa-container).
 
 ### 3. Tanpa Docker untuk aplikasi (IDE)
 
@@ -188,6 +191,7 @@ Screenshot Postman: [`docs/img`](docs/img).
 * `-XX:MaxRAMPercentage=75` → heap mengikuti limit memori container (limit 512m → heap max 384 MB).
 * `-XX:+UseG1GC` → G1 GC eksplisit; tanpa flag ini JVM memilih Serial GC karena memori container < ~1.8 GB (cek `jvm.garbageCollectors` di `/actuator/info`).
 * `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version` (run number) & `revision` (commit SHA) diisi CI.
+* Image runtime tanpa `jcmd`: thread dump, heap & flag JVM efektif lewat container JDK sementara → [runbook: diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa).
 
 ### Perbandingan pull image di dev server
 
@@ -218,6 +222,7 @@ Kesimpulan: penyebab utama pull lambat adalah koneksi dev server ke GHCR; dev se
 (variable environment `DEPLOY_REGISTRY=dockerhub`, fallback otomatis ke GHCR bila push Docker Hub dilewati),
 dan layered jar mengecilkan unduhan per deploy ±15×. Setup, verifikasi & cara ukur ulang:
 [`docs/deploy-dev-server.md` langkah 5 — Registry image: Docker Hub](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
+Gejala, langkah diagnosa & akar masalah lengkap: [runbook kasus 4 — pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server).
 
 ## CI/CD (GitHub Actions)
 
@@ -230,6 +235,7 @@ push/PR ─► build-test ──────────────► image �
 ```
 
 * Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
+  Pipeline gagal di test / scan / Trivy `429` → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat).
 * Push/PR yang **hanya mengubah dokumentasi** (`docs/**`, `*.md`) tidak menjalankan pipeline (`paths-ignore`); jalankan manual via *Run workflow* bila perlu.
 * Tag image = **GitHub run number** (`github.run_number`, mis. `:12`) → urut & mudah rollback. Commit SHA tetap
   tercatat di label `org.opencontainers.image.revision` (`docker inspect`), dan run number di `org.opencontainers.image.version`.
@@ -273,6 +279,9 @@ Menelusuri satu request:
 docker compose logs gateway api | grep 7f3a91
 ```
 
+Health `DOWN`, gateway `504`, container restart → [runbook troubleshooting](docs/troubleshooting.md) (diagnosa cepat, perintah
+container, diagnosa JVM).
+
 ## Evidence (deliverable)
 
 ```shell
@@ -283,6 +292,7 @@ docker compose logs gateway api | grep 7f3a91
 * [Health, metrics & log evidence](docs/evidence/health-log-evidence.md)
 * [Kasus troubleshooting: DB mati → readiness DOWN](docs/evidence/troubleshooting-db-down.md)
 * [Trivy: tafsir satu finding & perbaikannya](docs/evidence/trivy-scan.md)
+* [Runbook troubleshooting](docs/troubleshooting.md): container unhealthy, pipeline gagal, diagnosa JVM, [pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)
 
 ## Kriteria selesai
 
