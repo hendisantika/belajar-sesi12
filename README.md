@@ -178,11 +178,45 @@ Screenshot Postman: [`docs/img`](docs/img).
 
 ## Docker image
 
-* **Build stage** `maven:3.9-eclipse-temurin-25`: `pom.xml` di-copy dulu → `dependency:go-offline` (layer cache), baru source.
-* **Runtime stage** `eclipse-temurin:25-jre-alpine`: hanya JRE + `app.jar`, `apk upgrade` (patch CVE OS), user **non-root** `app`.
+* **Build stage** `maven:3.10.0-eclipse-temurin-25`: `pom.xml` di-copy dulu → `dependency:go-offline` (layer cache), baru source.
+  Fat jar dipecah dengan `java -Djarmode=tools -jar app.jar extract --layers --launcher`.
+* **Runtime stage** `eclipse-temurin:25-jre-alpine`: hanya JRE + aplikasi, `apk upgrade` (patch CVE OS), user **non-root** `app`.
+* **Layered jar**: layer `dependencies` → `spring-boot-loader` → `snapshot-dependencies` → `application`
+  (paling jarang → paling sering berubah). Layer dependency (~58 MB terkompresi) tetap identik selama `pom.xml`
+  tidak berubah, sehingga deploy hanya mengunduh layer `application` (~184 kB) + `apk upgrade` (~4 MB).
+  Entry point: `org.springframework.boot.loader.launch.JarLauncher`.
 * `-XX:MaxRAMPercentage=75` → heap mengikuti limit memori container (limit 512m → heap max 384 MB).
 * `-XX:+UseG1GC` → G1 GC eksplisit; tanpa flag ini JVM memilih Serial GC karena memori container < ~1.8 GB (cek `jvm.garbageCollectors` di `/actuator/info`).
 * `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version` (run number) & `revision` (commit SHA) diisi CI.
+
+### Perbandingan pull image di dev server
+
+Diukur 11/12/26 dari log job deploy (`docker compose pull api`, timeout 300 detik/percobaan, maks. 3 percobaan):
+
+| Run | Registry | Image | Durasi pull | Keterangan |
+|---|---|---|---|---|
+| #24 | GHCR | fat jar | **10 m 24 d** | timeout 2×, baru berhasil di percobaan 3/3 |
+| #25 | GHCR | fat jar | **7 m 13 d** | timeout 1×, berhasil di percobaan 2/3 |
+| #26 | Docker Hub | layered (pertama) | **19 d** | semua layer baru diunduh sekali |
+| #27 | Docker Hub | layered | **20 d** | layer dependency & JRE *Already exists*, hanya layer berubah yang diunduh |
+
+Kecepatan unduh satu layer 62 MB yang sama dari dev server (`curl` ke `/dev/null`):
+
+| Registry | Kecepatan | Waktu 62 MB |
+|---|---|---|
+| GHCR | ~20 KB/s | ~50 menit (4,9 MB dalam 240 d) |
+| Docker Hub | ~50 MB/s | 1,2 d |
+
+Data unduhan per deploy (perubahan kode saja):
+
+| Image | Layer berubah tiap commit | Diunduh per deploy |
+|---|---|---|
+| Fat jar (`app.jar` 1 layer) | `app.jar` 58 MB + `apk upgrade` ~4 MB | **~62 MB** |
+| Layered jar | `application` ~184 kB + `apk upgrade` ~4 MB | **~4 MB** |
+
+Kesimpulan: penyebab utama pull lambat adalah koneksi dev server ke GHCR; dev server kini pull dari Docker Hub
+(variable environment `DEPLOY_REGISTRY=dockerhub`, fallback otomatis ke GHCR bila push Docker Hub dilewati),
+dan layered jar mengecilkan unduhan per deploy ±15×. Cara ukur ulang: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md).
 
 ## CI/CD (GitHub Actions)
 
@@ -195,6 +229,7 @@ push/PR ─► build-test ──────────────► image �
 ```
 
 * Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
+* Push/PR yang **hanya mengubah dokumentasi** (`docs/**`, `*.md`) tidak menjalankan pipeline (`paths-ignore`); jalankan manual via *Run workflow* bila perlu.
 * Tag image = **GitHub run number** (`github.run_number`, mis. `:12`) → urut & mudah rollback. Commit SHA tetap
   tercatat di label `org.opencontainers.image.revision` (`docker inspect`), dan run number di `org.opencontainers.image.version`.
 * Registry: **GHCR** `ghcr.io/hendisantika/belajar-sesi12` (selalu) dan **Docker Hub** (opsional):
@@ -208,7 +243,8 @@ push/PR ─► build-test ──────────────► image �
   * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
   * Di server cukup Docker + Compose. **Tidak ada `.env` di server**: `DB_PASS` & `GRAFANA_ADMIN_PASSWORD`
     (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
-    `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR public, tidak perlu `docker login`.
+    `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR & Docker Hub public, tidak perlu `docker login`.
+  * Registry pull di server: variable `DEPLOY_REGISTRY` (`ghcr` default / `dockerhub`); `DEPLOY_PULL_TIMEOUT`, `DEPLOY_PULL_RETRIES`.
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
