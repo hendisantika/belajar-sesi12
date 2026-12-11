@@ -13,6 +13,14 @@ di-install sekali secara manual sebagai service native (systemd), terpisah dari 
 
 Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai *(laptop)*.
 
+Ganti placeholder berikut dengan nilai dev server Anda (sama dengan secret/variable deploy di GitHub):
+
+| Placeholder | Isi | Di GitHub environment `development` |
+|---|---|---|
+| `<DEV_HOST>` | IP / hostname dev server | secret `DEPLOY_HOST` |
+| `<DEV_PORT>` | port SSH | variable `DEPLOY_PORT` |
+| `<DEV_USERNAME>` | user SSH | secret `DEPLOY_USER` |
+
 ## 0. Prasyarat
 
 ```bash
@@ -36,11 +44,11 @@ prometheus --version
 Kirim file dari repo *(laptop, di folder project)*:
 
 ```bash
-scp -P 18400 -i ~/.ssh/belajar-sesi12-deploy \
+scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy \
   observability/prometheus/prometheus-dev-server.yml \
   observability/prometheus/alert-rules.yml \
   observability/grafana/dashboards/book-service.json \
-  autochem@<DEV_HOST>:/tmp/
+  <DEV_USERNAME>@<DEV_HOST>:/tmp/
 ```
 
 Pasang di server:
@@ -159,7 +167,7 @@ curl -s 127.0.0.1:3000/api/health                     # "database": "ok"
 *(laptop)*
 
 ```bash
-ssh -p 18400 -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 autochem@<DEV_HOST>
+ssh -p <DEV_PORT> -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
 ```
 
 Buka:
