@@ -55,6 +55,9 @@ sudo systemctl restart postgresql@19-main
 ss -ltn | grep ':5432'          # harus ada 127.0.0.1:5432 DAN 172.17.0.1:5432
 ```
 
+`172.17.0.1:5432` hilang setelah reboot → PostgreSQL start sebelum `docker0` ada (cek drop-in `after-docker.conf`).
+Gejalanya setelah deploy: readiness `DOWN` / gateway `504` → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Health `DOWN`*).
+
 ## 3. Uji dari dalam network Docker (sebelum deploy)
 
 ```bash
@@ -99,6 +102,8 @@ Bila `API_HOST_PORT` diubah dari `8081`, samakan target scrape Prometheus native
 `deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS` atau `DB_URL` kosong (`GRAFANA_ADMIN_PASSWORD` hanya
 wajib bila profile `observability` aktif; di dev server Grafana di-install manual dan password admin-nya diatur
 di sana → [observability langkah 2.4](observability-dev-server.md#24-start--set-password-admin)).
+Container jalan tapi restart terus / konfigurasi terasa hilang → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
+(baris *Container restart terus*).
 
 Hapus `.env` lama dan sisa container/volume `db` dari percobaan deploy sebelumnya (data kosong):
 
@@ -177,6 +182,9 @@ docker compose ps --format '{{.Service}}\t{{.Image}}\t{{.Status}}'   # api  dock
 cat .current-tag                                                      # tag yang sedang jalan (dipakai rollback)
 ```
 
+Log masih `ghcr.io/...` → variable belum terbaca di environment `development` (cek nama environment & ejaan).
+Pull tetap lambat / `exit 124` → [runbook kasus 4: diagnosa](troubleshooting.md#diagnosa).
+
 ### Fallback & kembali ke GHCR
 
 * Bila langkah push Docker Hub dilewati (secret `DOCKERHUB_TOKEN` kosong / dihapus), deploy **otomatis** pull dari GHCR.
@@ -191,9 +199,11 @@ cat .current-tag                                                      # tag yang
   ```
 
 * Pull anonim Docker Hub dibatasi *rate limit* per IP. Satu deploy = satu pull per tag, jauh di bawah batas;
-  bila suatu saat kena `toomanyrequests`, pindah sementara ke `ghcr`.
+  bila suatu saat kena `toomanyrequests`, pindah sementara ke `ghcr` ([runbook kasus 4: bila terjadi lagi](troubleshooting.md#bila-terjadi-lagi)).
 
 ### Ukur ulang kecepatan registry
+
+Bagian dari [diagnosa kasus pull image lambat](troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server) (langkah 3 di runbook).
 
 Unduh satu layer yang sama ke `/dev/null` dari kedua registry (di server, tidak menyimpan apa pun):
 
@@ -250,6 +260,8 @@ Bila deploy gagal (versi lama tetap jalan karena rollback `deploy.sh`):
 Setelah deploy pertama *healthy*, pasang Prometheus & Grafana native di dev server (sekali, tidak ikut pipeline):
 [`observability-dev-server.md`](observability-dev-server.md) — [0. Prasyarat](observability-dev-server.md#0-prasyarat) → [1. Prometheus](observability-dev-server.md#1-prometheus) →
 [2. Grafana](observability-dev-server.md#2-grafana) → [3. Akses dari laptop](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Target Prometheus down / Grafana tidak bisa dibuka → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat)
+(baris *Target Prometheus `book-service` down* & *Grafana dev tidak bisa dibuka*).
 Sinyal yang dikumpulkan & alert rules: [README → Observability](../README.md#observability).
 Deploy berikutnya tidak mengganggu monitoring: Prometheus terus scrape `127.0.0.1:8081` (rollback/restart container
 hanya terlihat sebagai jeda singkat di grafik).
