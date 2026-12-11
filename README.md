@@ -19,7 +19,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 | CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh) |
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
 | correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
-| Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) |
+| Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) (lokal/CI via Compose), [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (install manual di dev server) |
 | Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md): [diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](docs/troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [kasus pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | **Deliverable: health/log evidence** | [`docs/evidence/`](docs/evidence) |
 
@@ -93,6 +93,9 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
 | Prometheus | http://localhost:9090 |
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
+
+Prometheus & Grafana di atas hanya untuk lokal (profile `observability`). Di dev server keduanya di-install
+manual dan diakses lewat SSH tunnel → [`docs/observability-dev-server.md`](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 
 Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `.env`.
 Container tidak *healthy* / restart terus? → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat) & [perintah diagnosa container](docs/troubleshooting.md#2-perintah-diagnosa-container).
@@ -256,7 +259,7 @@ push/PR ─► build-test ──────────────► image �
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
-    (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md).
+    (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md) ([Prometheus](docs/observability-dev-server.md#1-prometheus), [Grafana](docs/observability-dev-server.md#2-grafana)).
 
 ## Observability
 
@@ -266,12 +269,20 @@ push/PR ─► build-test ──────────────► image �
 | Metrics | `/actuator/prometheus` — HTTP latency histogram, JVM, HikariCP, metrics bisnis `books_added_total`, `books_removed_total` |
 | Tracing | Micrometer Tracing (Brave), `traceId`/`spanId` otomatis di log, sampling 10% (`TRACING_SAMPLING`) |
 | Log | Profile `docker`: JSON **ECS** (siap ELK/Loki) berisi `correlationId`, `traceId`, `spanId`; gateway nginx juga log JSON |
-| Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis |
+| Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis ([alert → tindakan](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 
 Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404).
 
 Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akses via SSH tunnel) →
-[`docs/observability-dev-server.md`](docs/observability-dev-server.md).
+[`docs/observability-dev-server.md`](docs/observability-dev-server.md):
+
+| Langkah | Isi |
+|---|---|
+| [0. Prasyarat](docs/observability-dev-server.md#0-prasyarat) | app sudah jalan & `/actuator/prometheus` terisi |
+| [1. Prometheus](docs/observability-dev-server.md#1-prometheus) | install apt, scrape `127.0.0.1:8081`, 4 alert rules, listen localhost, retensi 15 hari |
+| [2. Grafana](docs/observability-dev-server.md#2-grafana) | repo resmi Grafana, provisioning datasource & dashboard *Book Service*, password admin |
+| [3. Akses dari laptop](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) | SSH tunnel `3000`/`9090` + tabel *sinyal → tindakan* ke runbook |
+| [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
 
 Menelusuri satu request:
 
