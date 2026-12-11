@@ -48,6 +48,7 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
 ```
 
 Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus & Grafana).
+Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prometheus down)? → [runbook troubleshooting](docs/troubleshooting.md).
 
 ## Tech stack
 
@@ -91,6 +92,8 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 ./mvnw clean verify      # unit + integration test (PostgreSQL via Testcontainers)
 ```
 
+Test gagal karena Docker tidak jalan / Testcontainers tidak menemukan Docker → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Pipeline gagal di test*).
+
 ### 2. Seluruh stack dengan Docker Compose
 
 ```shell
@@ -120,6 +123,8 @@ docker compose up -d db
 DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 ```
 
+Bean/auto-config tidak aktif, hang, atau perlu remote debug → [runbook: diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa).
+
 ## Actuator info (`/actuator/info`, port 8081 localhost)
 
 | Key | Isi | Sumber |
@@ -133,6 +138,9 @@ DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 
 Build lokal dengan info git: `GIT_COMMIT=$(git rev-parse HEAD) GIT_BRANCH=$(git branch --show-current) docker compose up -d --build`.
 
+Health/readiness `DOWN` → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat). Detail GC/heap di luar `/actuator/info`
+(`jcmd GC.heap_info`, `VM.flags`) → [runbook: diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa).
+
 ## API documentation (Swagger UI)
 
 | URL (lewat gateway) | Isi |
@@ -144,6 +152,8 @@ Build lokal dengan info git: `GIT_COMMIT=$(git rev-parse HEAD) GIT_BRANCH=$(git 
 * Versi API di Swagger (dan `/actuator/info`) = **GitHub run number image** (`APP_VERSION`, ditanam saat build); build lokal = `local`.
 * Matikan untuk production: `SWAGGER_ENABLED=false` (Compose `.env` / GitHub variable `SWAGGER_ENABLED`) → `/swagger-ui` & `/v3/api-docs` 404.
 * Dev server: http://<dev-host>:8080/swagger-ui/index.html
+* Swagger UI 404 padahal `SWAGGER_ENABLED=true` (mis. setelah ubah route gateway) → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
+  (baris *Route baru di gateway tetap 404*).
 
 ## API endpoints
 
@@ -329,3 +339,4 @@ container, diagnosa JVM).
 - [x] Pipeline build & test lulus ([run #48684495820](https://github.com/hendisantika/belajar-sesi12/actions/runs/48684495820), image ter-push ke GHCR)
 - [x] Health endpoint dan log terverifikasi
 - [x] Artefak di-commit ke repository
+- [x] Runbook troubleshooting container unhealthy & pipeline gagal ([`docs/troubleshooting.md`](docs/troubleshooting.md))
