@@ -4,7 +4,8 @@ Prinsip: **mulai dari log, metrics, dan health sebelum menebak.**
 
 Terkait di README: [Menjalankan](../README.md#menjalankan) · [Flyway migration](../README.md#flyway-migration) ·
 [Docker image](../README.md#docker-image) · [CI/CD](../README.md#cicd-github-actions) · [Observability](../README.md#observability) ·
-[Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost).
+[Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost) · [Arsitektur](../README.md#arsitektur) (alur gateway → api → db) ·
+[Evidence](../README.md#evidence-deliverable) (contoh kasus DB mati & tafsir Trivy).
 Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, konfigurasi tanpa `.env`, registry Docker Hub) — gejala deploy gagal
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus & Grafana native, akses via SSH tunnel) — alert/metrics
@@ -19,16 +20,16 @@ Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.
 | Health menggantung / gateway `504` | `curl -w '%{time_total}'`, log `HikariPool ... request timed out` | `connection-timeout` HikariCP terlalu besar | `DB_CONNECT_TIMEOUT_MS=3000` (default di project ini) |
 | `db` restart terus setelah upgrade image PostgreSQL (mis. 17 → 19) | `docker compose logs db` → *"in 18+, these Docker images are configured to store database data in a format which is compatible with pg_ctlcluster"* | Image 18+ menyimpan data di `/var/lib/postgresql/<versi>/docker`; volume lama di-mount ke `/var/lib/postgresql/data` | Mount volume ke `/var/lib/postgresql`. Data lama **tidak** otomatis ter-upgrade: `pg_dump`/restore atau `pg_upgrade`; lokal cukup `docker compose down -v` |
 | `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md), [langkah 2–3](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)); atau ubah `DB_HOST_PORT` |
-| Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`) |
+| Route baru di gateway (mis. `/swagger-ui`) tetap 404 setelah ubah `gateway/nginx.conf` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf` | File di-mount, tapi nginx belum reload (container tidak dibuat ulang) | `docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`); route yang diekspos: [README → API documentation](../README.md#api-documentation-swagger-ui) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | Target Prometheus `book-service` **down** (dev server) | `curl -s 127.0.0.1:9090/api/v1/targets` (kolom `lastError`) | Container `api` mati, endpoint `prometheus` tidak diekspos, port bukan 8081 | [observability langkah 1.4 — Verifikasi](observability-dev-server.md#14-verifikasi) |
 | Grafana dev tidak bisa dibuka / login gagal | `systemctl is-active grafana-server`, `ss -ltn \| grep 3000`, tunnel SSH aktif? | Tunnel belum dibuka / port lokal bentrok; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
-| Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env`, cek firewall |
+| Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env` ([tabel port di README → Menjalankan](../README.md#menjalankan)), cek firewall |
 | Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...` ([konvensi nama](../README.md#flyway-migration)); dev: `flyway repair` |
 | Hibernate `Schema-validation: missing column` | log startup | Entity berubah tanpa migration | Tambah migration baru (lihat [konvensi di README](../README.md#flyway-migration)) |
 | Pipeline gagal di test | Log job CI, artifact `surefire-reports` | Test butuh Docker (Testcontainers) | Pakai runner dengan Docker (`ubuntu-latest`), perbaiki test ([README → CI/CD](../README.md#cicd-github-actions)) |
-| Pipeline gagal di scan | Laporan Trivy di log job | CVE HIGH/CRITICAL di dependency/base image | Upgrade versi (lihat [contoh tafsir finding](evidence/trivy-scan.md)) atau catat risiko di `.trivyignore` |
-| Trivy fs `429 Too Many Requests` | Log job | Maven Central rate limit | Jalankan setelah `mvn verify` dan mount `~/.m2` (sudah di pipeline) |
+| Pipeline gagal di scan | Laporan Trivy di log job | CVE HIGH/CRITICAL di dependency/base image | Upgrade versi (lihat [contoh tafsir finding](evidence/trivy-scan.md)) atau catat risiko di `.trivyignore`; gate scan di pipeline: [README → CI/CD](../README.md#cicd-github-actions) |
+| Trivy fs `429 Too Many Requests` | Log job | Maven Central rate limit | Jalankan setelah `mvn verify` dan mount `~/.m2` (sudah di pipeline, [README → CI/CD](../README.md#cicd-github-actions)) |
 
 ## 2. Perintah diagnosa container
 
@@ -39,6 +40,8 @@ docker compose logs gateway api | grep <correlationId>   # telusuri 1 request
 docker inspect --format '{{json .State.Health}}' sesi12-api-1 | jq   # riwayat healthcheck
 docker stats --no-stream                        # pemakaian CPU/memori vs limit
 ```
+
+Format log JSON (ECS) & cara menelusuri satu request lewat `X-Correlation-Id`: [README → Observability](../README.md#observability).
 
 Di dev server, lihat juga **tren** sebelum & selama insiden (latency, error rate, heap, pool HikariCP) di dashboard
 Grafana *Book Service - Sesi 12* → [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
@@ -71,7 +74,7 @@ GC yang aktif juga terlihat tanpa `jcmd` di `jvm.garbageCollectors` pada
 | Aplikasi hang / deadlock | `$JCMD Thread.print` beberapa kali, cari thread `BLOCKED` yang sama |
 | Memori naik / GC | `$JCMD GC.heap_info`, metrics `jvm_memory_used_bytes` di Grafana (dev: [akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 | Koneksi DB bocor | set `DB_LEAK_DETECTION_MS=20000` → HikariCP me-log stack trace koneksi yang tidak dikembalikan |
-| Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja |
+| Remote debug | **Jangan** di production terbuka. Lokal: `JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"` dan expose `127.0.0.1:5005` saja; atau jalankan dari IDE ([README → Menjalankan](../README.md#menjalankan), *Tanpa Docker untuk aplikasi*) |
 
 > Endpoint actuator `threaddump`/`heapdump`/`env` **sengaja tidak diekspos** (lihat `management.endpoints.web.exposure.include`).
 
