@@ -216,7 +216,8 @@ Data unduhan per deploy (perubahan kode saja):
 
 Kesimpulan: penyebab utama pull lambat adalah koneksi dev server ke GHCR; dev server kini pull dari Docker Hub
 (variable environment `DEPLOY_REGISTRY=dockerhub`, fallback otomatis ke GHCR bila push Docker Hub dilewati),
-dan layered jar mengecilkan unduhan per deploy ±15×. Cara ukur ulang: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md).
+dan layered jar mengecilkan unduhan per deploy ±15×. Setup, verifikasi & cara ukur ulang:
+[`docs/deploy-dev-server.md` langkah 5 — Registry image: Docker Hub](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
 
 ## CI/CD (GitHub Actions)
 
@@ -245,6 +246,7 @@ push/PR ─► build-test ──────────────► image �
     (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
     `development` dan dikirim lewat stdin SSH ke `deploy.sh`. Image GHCR & Docker Hub public, tidak perlu `docker login`.
   * Registry pull di server: variable `DEPLOY_REGISTRY` (`ghcr` default / `dockerhub`); `DEPLOY_PULL_TIMEOUT`, `DEPLOY_PULL_RETRIES`.
+    Dev server memakai `dockerhub` → [langkah 5 di `docs/deploy-dev-server.md`](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
