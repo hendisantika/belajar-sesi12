@@ -71,6 +71,12 @@ management:
       group:
         readiness:
           include: readinessState, db
+        # Health check publik lewat gateway (GET :8080/actuator/health -> /actuator/health/public):
+        # status + status per komponen saja, tanpa detail (versi DB, disk, query). DOWN -> HTTP 503.
+        public:
+          include: livenessState, readinessState, db
+          show-details: never
+          show-components: always
   info:
     env:
       enabled: true

@@ -209,6 +209,20 @@ class SpringBootRestApiPostgresqlApplicationTests {
     }
 
     @Test
+    void publicHealthGroupShouldShowStatusWithoutDetails() throws Exception {
+        HttpResponse<String> response = get("/actuator/health/public", null);
+        var health = JSON.readTree(response.body());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(health.path("status").asString()).isEqualTo("UP");
+        for (String component : List.of("db", "livenessState", "readinessState")) {
+            assertThat(health.path("components").path(component).path("status").asString()).isEqualTo("UP");
+        }
+        // tanpa detail internal (versi DB, query validasi, disk)
+        assertThat(response.body()).doesNotContain("\"details\"").doesNotContain("PostgreSQL").doesNotContain("diskSpace");
+    }
+
+    @Test
     void sensitiveActuatorEndpointsShouldNotBeExposed() throws Exception {
         assertThat(get("/actuator/env", null).statusCode()).isEqualTo(404);
         assertThat(get("/actuator/heapdump", null).statusCode()).isEqualTo(404);

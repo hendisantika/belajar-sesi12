@@ -230,6 +230,16 @@ curl -s localhost:8081/actuator/info                  # versi = run number, git 
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/swagger-ui/index.html   # 200 (SWAGGER_ENABLED=true)
 ```
 
+Health check publik dari laptop (status saja, tanpa detail; `DOWN` → HTTP 503):
+
+```bash
+curl -s -w '  HTTP %{http_code}\n' http://<DEV_HOST>:8080/actuator/health
+# {"components":{"db":{"status":"UP"},"livenessState":{"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"}  HTTP 200
+```
+
+Detail lengkap & endpoint actuator lain (`info`, `prometheus`) hanya dari server (`127.0.0.1:8081`) atau SSH tunnel
+`ssh -p <DEV_PORT> -N -L 8081:127.0.0.1:8081 <DEV_USERNAME>@<DEV_HOST>`.
+
 Uji API publik dari laptop (pagination & dynamic query, format respons di
 [README → Pagination & dynamic query](../README.md#pagination--dynamic-query-get-apibooks)):
 

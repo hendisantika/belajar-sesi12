@@ -108,6 +108,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Service | URL |
 |---|---|
 | API lewat gateway | http://localhost:8080/api/books |
+| Health check publik lewat gateway (status saja) | http://localhost:8080/actuator/health |
 | Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
 | Prometheus | http://localhost:9090 |
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
@@ -309,7 +310,16 @@ push/PR ─► build-test ──────────────► image �
 | Log | Profile `docker`: JSON **ECS** (siap ELK/Loki) berisi `correlationId`, `traceId`, `spanId`; gateway nginx juga log JSON |
 | Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis ([alert → tindakan](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 
-Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404).
+Endpoint yang diekspos hanya `health`, `info`, `prometheus` (`env`, `heapdump`, dll. → 404), dan hanya di port
+`8081` localhost. Lewat gateway publik `:8080` hanya **`GET /actuator/health`** yang dibuka, diteruskan ke health group
+`public` (`livenessState`, `readinessState`, `db`): status + status per komponen **tanpa detail** (versi DB, disk,
+query validasi). `DOWN` → HTTP **503**, cocok untuk monitor uptime eksternal. `/actuator`, `info`, `prometheus` dan
+`health/*` tetap 404 dari publik.
+
+```shell
+curl -s localhost:8080/actuator/health
+# {"components":{"db":{"status":"UP"},"livenessState":{"status":"UP"},"readinessState":{"status":"UP"}},"status":"UP"}
+```
 
 Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akses via SSH tunnel) →
 [`docs/observability-dev-server.md`](docs/observability-dev-server.md):
