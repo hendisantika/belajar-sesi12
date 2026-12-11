@@ -45,6 +45,8 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
               Prometheus 127.0.0.1:9090 (native) ─┘ ◄── Grafana 127.0.0.1:3000 (native)
                                                          ▲
   laptop ── ssh -L 3000 -L 9090 (tunnel) ────────────────┘   (monitoring tidak dibuka ke publik)
+
+  laptop ─► :8080/actuator/** ─► gateway ─► api   (dev: GATEWAY_ACTUATOR=full, semua endpoint kecuali heapdump)
 ```
 
 Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus & Grafana).
@@ -110,6 +112,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | API lewat gateway | http://localhost:8080/api/books |
 | Actuator lewat gateway (default `GATEWAY_ACTUATOR=health`: status saja) | http://localhost:8080/actuator/health |
 | Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
+| Actuator lengkap di **dev server** (`GATEWAY_ACTUATOR=full`) | http://<dev-host>:8080/actuator ([contoh](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) |
 | Prometheus | http://localhost:9090 |
 | Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
 
@@ -141,8 +144,16 @@ Bean/auto-config tidak aktif, hang, atau perlu remote debug → [runbook: diagno
 
 Build lokal dengan info git: `GIT_COMMIT=$(git rev-parse HEAD) GIT_BRANCH=$(git branch --show-current) docker compose up -d --build`.
 
+Dev server: `/actuator/info` juga bisa dibuka dari luar lewat gateway → cek versi & commit yang sedang jalan setelah deploy:
+
+```shell
+curl -s http://<dev-host>:8080/actuator/info | jq '{version: .app.version, commit: .git.commit.idAbbrev, gc: .jvm.garbageCollectors}'
+# {"version":"29","commit":"f806306","gc":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"]}
+```
+
 Health/readiness `DOWN` → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat). Detail GC/heap di luar `/actuator/info`
-(`jcmd GC.heap_info`, `VM.flags`) → [runbook: diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa).
+(`jcmd GC.heap_info`, `VM.flags`) → [runbook: diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa)
+(di dev server bisa lewat actuator: kolom *Dev (actuator)*).
 
 ## API documentation (Swagger UI)
 
@@ -284,7 +295,9 @@ push/PR ─► build-test ──────────────► image �
     Dev server memakai `dockerhub` → [langkah 5 di `docs/deploy-dev-server.md`](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
-
+  * Actuator: variable `GATEWAY_ACTUATOR`, `ACTUATOR_EXPOSURE_INCLUDE`, `ACTUATOR_EXPOSURE_EXCLUDE`. Environment `development` =
+    `full` / `*` / `heapdump` (actuator lengkap); environment `production` nanti **tanpa** variable ini → hanya `GET /actuator/health`
+    ([Observability](#observability), [observability-dev 3.1](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
     (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md) ([Prometheus](docs/observability-dev-server.md#1-prometheus), [Grafana](docs/observability-dev-server.md#2-grafana)).
 
@@ -336,6 +349,26 @@ GATEWAY_ACTUATOR=full ACTUATOR_EXPOSURE_INCLUDE='*' ACTUATOR_EXPOSURE_EXCLUDE=he
 curl -s localhost:8080/actuator | jq '._links | keys'
 ```
 
+**Dev server** (variable environment `development`: `full` / `*` / `heapdump`) — semua endpoint terbuka lewat
+`http://<dev-host>:8080/actuator`, tanpa SSH tunnel:
+
+| Endpoint | Kapan dipakai |
+|---|---|
+| `health` | detail per komponen (`db`, `diskSpace`, `livenessState`, `readinessState`, ...) saat alert `BookServiceDown` |
+| `info` | versi (run number) & commit yang sedang jalan |
+| `metrics/<nama>` | nilai saat ini (`jvm.memory.used`, `hikaricp.connections.pending`, `http.server.requests`); tren tetap di Grafana |
+| `prometheus` | isi mentah yang di-scrape Prometheus |
+| `loggers` | ubah log level saat runtime (`POST`), kembali ke default saat restart/redeploy |
+| `threaddump` | latency tinggi / hang, pengganti `jcmd Thread.print` |
+| `flyway`, `mappings`, `beans`, `conditions`, `configprops`, `env` | migration, route, bean & konfigurasi efektif (nilai rahasia `******`) |
+| `heapdump` | **404** — sengaja dikecualikan (isi memori JVM, termasuk password DB) |
+
+Contoh lengkap: [observability-dev langkah 3.1](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev); dipakai di runbook
+([tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat), [diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa)).
+
+> Tanpa autentikasi: siapa pun yang menjangkau `<dev-host>:8080` bisa membaca endpoint ini dan mengubah log level.
+> Karena itu `full` **hanya untuk dev**; production memakai default (`health`).
+
 Config gateway adalah **template** ([`gateway/templates/default.conf.template`](gateway/templates/default.conf.template)):
 image nginx me-render `${GATEWAY_*}` saat container start; `deploy.sh` me-render ulang sebelum reload.
 
@@ -348,6 +381,7 @@ Dev server: Prometheus & Grafana di-install manual (native, localhost-only, akse
 | [1. Prometheus](docs/observability-dev-server.md#1-prometheus) | install apt, scrape `127.0.0.1:8081`, 4 alert rules, listen localhost, retensi 15 hari |
 | [2. Grafana](docs/observability-dev-server.md#2-grafana) | repo resmi Grafana, provisioning datasource & dashboard *Book Service*, password admin |
 | [3. Akses dari laptop](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel) | SSH tunnel `3000`/`9090` + tabel *sinyal → tindakan* ke runbook |
+| [3.1 Actuator lengkap lewat gateway](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev) | `curl <dev-host>:8080/actuator/...` tanpa tunnel: health detail, metrics, loggers, threaddump |
 | [4. Bersihkan sisa container](docs/observability-dev-server.md#4-bersihkan-sisa-container-observability-dari-deploy-lama) | hapus container/volume Prometheus/Grafana dari deploy lama |
 | [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
 
