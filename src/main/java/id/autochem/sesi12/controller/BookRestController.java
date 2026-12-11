@@ -2,14 +2,26 @@ package id.autochem.sesi12.controller;
 
 import id.autochem.sesi12.entity.Book;
 import id.autochem.sesi12.repository.BookRepository;
+import id.autochem.sesi12.search.BookSearchCriteria;
+import id.autochem.sesi12.search.BookSpecifications;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.data.web.PagedResourcesAssembler;
+import org.springframework.hateoas.EntityModel;
+import org.springframework.hateoas.MediaTypes;
+import org.springframework.hateoas.PagedModel;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,11 +30,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Collection;
+import java.util.Set;
+
+import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
+import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 
 /**
  * Created by IntelliJ IDEA.
@@ -39,14 +53,22 @@ import java.util.Collection;
 @RequestMapping("/api/books")
 public class BookRestController {
 
+    static final String VND_HAL_JSON_VALUE = "application/vnd.hal+json";
+    static final int DEFAULT_PAGE_SIZE = 20;
+    static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> SORTABLE = Set.of("id", "name", "description", "createdAt", "updatedAt");
+
     private static final Logger log = LoggerFactory.getLogger(BookRestController.class);
 
     private final BookRepository repository;
+    private final PagedResourcesAssembler<Book> pagedAssembler;
     private final Counter booksAdded;
     private final Counter booksRemoved;
 
-    public BookRestController(BookRepository repository, MeterRegistry meterRegistry) {
+    public BookRestController(BookRepository repository, PagedResourcesAssembler<Book> pagedAssembler,
+                              MeterRegistry meterRegistry) {
         this.repository = repository;
+        this.pagedAssembler = pagedAssembler;
         // Metrics bisnis (Counter: nilai yang hanya naik) -> books_added_total di (hindari suffix "_created", reserved di OpenMetrics) /actuator/prometheus
         this.booksAdded = Counter.builder("books.added")
                 .description("Jumlah buku yang berhasil dibuat")
@@ -66,15 +88,27 @@ public class BookRestController {
     }
 
     /**
-     * Satu handler untuk {@code GET /api/books} dan {@code GET /api/books?name=...}:
-     * OpenAPI hanya mengizinkan satu operasi per path + method.
+     * Pagination + dynamic query. Respons HAL ({@code _embedded.books}, {@code _links}, {@code page}).
+     * Satu handler untuk semua kombinasi filter: OpenAPI hanya mengizinkan satu operasi per path + method.
      */
-    @Operation(summary = "Daftar buku", description = "Tanpa parameter: semua buku. Dengan `name`: buku dengan nama persis sama.")
-    @GetMapping
-    public ResponseEntity<Collection<Book>> getBooks(
-            @Parameter(description = "Filter nama buku (opsional)", example = "Naruto")
-            @RequestParam(value = "name", required = false) String name) {
-        return ResponseEntity.ok(name == null ? repository.findAll() : repository.findByName(name));
+    @Operation(summary = "Daftar buku (pagination & dynamic query)",
+            description = """
+                    Semua filter opsional dan digabung dengan AND.
+                    `name` / `description`: mengandung teks (case-insensitive); `tag`: tag persis (case-insensitive);
+                    `createdFrom` / `createdTo`: rentang waktu dibuat (ISO-8601).
+                    Pagination: `page` (mulai 0), `size` (default 20, maks 100),
+                    `sort` (`id`, `name`, `description`, `createdAt`, `updatedAt`), mis. `sort=name,asc`.""")
+    @GetMapping(produces = {MediaTypes.HAL_JSON_VALUE, VND_HAL_JSON_VALUE, MediaType.APPLICATION_JSON_VALUE})
+    public ResponseEntity<PagedModel<EntityModel<Book>>> getBooks(
+            @ParameterObject BookSearchCriteria criteria,
+            @ParameterObject @PageableDefault(size = DEFAULT_PAGE_SIZE, sort = "id") Pageable pageable) {
+        Page<Book> page = repository.findAll(BookSpecifications.matches(criteria), sanitize(pageable));
+        log.debug("Book search criteria={} page={} size={} total={}",
+                criteria, page.getNumber(), page.getSize(), page.getTotalElements());
+        PagedModel<EntityModel<Book>> model = page.isEmpty()
+                ? emptyPage(page)
+                : pagedAssembler.toModel(page, this::toModel);
+        return ResponseEntity.ok(model);
     }
 
     @Operation(summary = "Detail buku berdasarkan id (404 bila tidak ada)")
@@ -109,6 +143,30 @@ public class BookRestController {
         repository.deleteAll();
         booksRemoved.increment(count);
         log.warn("All books deleted count={}", count);
+    }
+
+    private EntityModel<Book> toModel(Book book) {
+        return EntityModel.of(book, linkTo(methodOn(BookRestController.class).getBookWithId(book.getId())).withSelfRel());
+    }
+
+    @SuppressWarnings("unchecked")
+    private PagedModel<EntityModel<Book>> emptyPage(Page<Book> page) {
+        // _embedded.books = [] (bukan _embedded hilang) agar klien tidak perlu kasus khusus
+        return (PagedModel<EntityModel<Book>>) (PagedModel<?>) pagedAssembler.toEmptyModel(page, Book.class);
+    }
+
+    /**
+     * Batasi ukuran halaman & hanya izinkan sort pada kolom yang dikenal (selain itu 400, bukan 500).
+     */
+    private static Pageable sanitize(Pageable pageable) {
+        for (Sort.Order order : pageable.getSort()) {
+            if (!SORTABLE.contains(order.getProperty())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "sort '" + order.getProperty() + "' tidak didukung, pilih: " + SORTABLE);
+            }
+        }
+        int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
+        return PageRequest.of(pageable.getPageNumber(), size, pageable.getSort());
     }
 
     private Book findOrThrow(Long id) {

@@ -39,6 +39,8 @@ app:
 server:
   port: 8080
   shutdown: graceful
+  # Hormati X-Forwarded-* dari gateway nginx -> link HAL (_links) memakai host:port publik
+  forward-headers-strategy: framework
 
 # ---------------------------------------------------------------------
 # API docs (springdoc): /swagger-ui/index.html & /v3/api-docs

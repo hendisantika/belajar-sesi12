@@ -40,7 +40,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 
 * Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
 * PostgreSQL 19 (alpine 3.24) + **Flyway** (`ddl-auto: validate`)
-* springdoc-openapi 3 (Swagger UI / OpenAPI 3)
+* springdoc-openapi 3 (Swagger UI / OpenAPI 3), Spring HATEOAS (HAL pagination), JPA Specification (dynamic query)
 * Spring Boot Actuator, Micrometer (Prometheus registry, Tracing Brave)
 * Testcontainers 2 (integration test)
 * Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana
@@ -118,12 +118,44 @@ DB_PASS=<isi sesuai .env> ./mvnw spring-boot:run
 | Method | Endpoint | Keterangan |
 |---|---|---|
 | `POST` | `/api/books` | Tambah buku |
-| `GET` | `/api/books` | Semua buku |
+| `GET` | `/api/books` | Daftar buku: **pagination + dynamic query**, respons HAL (lihat di bawah) |
 | `GET` | `/api/books/{id}` | Buku by id (404 bila tidak ada) |
-| `GET` | `/api/books?name=name` | Buku by nama |
 | `PUT` | `/api/books/{id}` | Update buku |
 | `DELETE` | `/api/books/{id}` | Hapus buku |
 | `DELETE` | `/api/books` | Hapus semua buku |
+
+### Pagination & dynamic query (`GET /api/books`)
+
+| Parameter | Arti |
+|---|---|
+| `name` | nama **mengandung** teks (case-insensitive), mis. `name=naru` |
+| `description` | deskripsi mengandung teks (case-insensitive) |
+| `tag` | punya tag persis (case-insensitive), mis. `tag=manga` |
+| `createdFrom` / `createdTo` | rentang waktu dibuat, ISO-8601 (`2026-12-01T00:00:00Z`) |
+| `page` | nomor halaman, mulai `0` |
+| `size` | default `20`, maksimal `100` |
+| `sort` | `id`, `name`, `description`, `createdAt`, `updatedAt` + `,asc`/`,desc` (lainnya 400) |
+
+Semua filter opsional dan digabung dengan **AND** (JPA `Specification`, `BookSpecifications`).
+Pencarian *contains* memakai index **GIN pg_trgm** (migration `V4_11122026_1250__add_trigram_index_for_book_search.sql`).
+
+```shell
+curl -X GET 'http://localhost:8080/api/books?name=naru&tag=manga&page=0&size=10&sort=name,asc' \
+  -H 'accept: application/vnd.hal+json'
+```
+
+Respons HAL (`application/hal+json` / `application/vnd.hal+json`):
+
+```json
+{
+  "_embedded": { "books": [ { "id": 1, "name": "Naruto", "...": "...",
+                              "_links": { "self": { "href": "http://localhost:8080/api/books/1" } } } ] },
+  "_links": { "first": {...}, "prev": {...}, "self": {...}, "next": {...}, "last": {...} },
+  "page": { "size": 10, "totalElements": 1, "totalPages": 1, "number": 0 }
+}
+```
+
+Link HAL memakai host:port publik karena gateway meneruskan `X-Forwarded-Host` (`server.forward-headers-strategy: framework`).
 
 ```shell
 curl -X POST localhost:8080/api/books -H 'Content-Type: application/json' \
