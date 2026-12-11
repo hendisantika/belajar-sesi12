@@ -90,7 +90,7 @@ services:
     networks: [ backend ]
 
   grafana:
-    image: grafana/grafana:12.1.1
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
