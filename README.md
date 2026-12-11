@@ -139,10 +139,11 @@ push/PR ─► build-test ──────────────► image �
 * Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
 * Tag image = **GitHub run number** (`github.run_number`, mis. `:12`) → urut & mudah rollback. Commit SHA tetap
   tercatat di label `org.opencontainers.image.revision` (`docker inspect`), dan run number di `org.opencontainers.image.version`.
-* Registry: **GHCR** `ghcr.io/hendisantika/belajar-sesi12` (selalu) dan **Docker Hub** (opsional) — tambahkan secrets
-  `DOCKERHUB_USERNAME` + `DOCKERHUB_TOKEN` (*Docker Hub → Account settings → Personal access tokens*, scope Read & Write).
-  Nama repository default `<username>/belajar-sesi12`, ubah lewat variable `DOCKERHUB_REPOSITORY`.
-  Tanpa secrets, langkah ini dilewati dengan *warning*.
+* Registry: **GHCR** `ghcr.io/hendisantika/belajar-sesi12` (selalu) dan **Docker Hub** (opsional):
+  * Variable `DOCKERHUB_USERNAME` (username bukan rahasia) — `gh variable set DOCKERHUB_USERNAME --body <username>`
+  * Secret `DOCKERHUB_TOKEN` (*Docker Hub → Account settings → Personal access tokens*, scope Read & Write) — `gh secret set DOCKERHUB_TOKEN`
+  * Nama repository default `<username>/belajar-sesi12`, ubah lewat variable `DOCKERHUB_REPOSITORY`.
+  * Tanpa variable/secret di atas, langkah ini dilewati dengan *warning*.
 * Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
   * Variable `DEPLOY_ENABLED=true` (opsional `DEPLOY_DIR`, default `/opt/book-service`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`)

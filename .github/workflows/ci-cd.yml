@@ -132,17 +132,17 @@ jobs:
           docker push "$IMAGE:latest"
           echo "### GHCR: \`$IMAGE:$TAG\` (commit \`${GITHUB_SHA::12}\`)" >> "$GITHUB_STEP_SUMMARY"
 
-      # Docker Hub (opsional): aktif bila secrets DOCKERHUB_USERNAME & DOCKERHUB_TOKEN diisi.
+      # Docker Hub (opsional): aktif bila variable DOCKERHUB_USERNAME & secret DOCKERHUB_TOKEN diisi.
       # Repository default <username>/belajar-sesi12, override dengan variable DOCKERHUB_REPOSITORY.
       - name: Push image ke Docker Hub (hanya jika semua lolos)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}  # username bukan rahasia -> variable
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
         run: |
           if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
-            echo "::warning title=Docker Hub::Dilewati - secrets DOCKERHUB_USERNAME/DOCKERHUB_TOKEN belum diset"
+            echo "::warning title=Docker Hub::Dilewati - variable DOCKERHUB_USERNAME / secret DOCKERHUB_TOKEN belum diset"
             exit 0
           fi
           HUB_IMAGE="docker.io/${DOCKERHUB_REPOSITORY:-$DOCKERHUB_USERNAME/${GITHUB_REPOSITORY#*/}}"
