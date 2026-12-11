@@ -4,12 +4,19 @@
 #
 #   cp .env.example .env   # isi password, .env tidak di-commit
 #   docker compose up -d --build
+#
+# Database:
+#   - Lokal / CI : COMPOSE_PROFILES=local-db (default di .env.example)
+#                  -> service "db" (PostgreSQL container) ikut dijalankan
+#   - Dev server : PostgreSQL sudah terinstall di host -> kosongkan COMPOSE_PROFILES
+#                  dan set DB_URL=jdbc:postgresql://host.docker.internal:5432/<db>
 # =====================================================================
 name: ${COMPOSE_PROJECT_NAME:-sesi12}
 
 services:
   db:
     image: postgres:19-alpine3.24
+    profiles: [ "local-db" ]           # opsional: tidak dipakai bila PostgreSQL ada di host
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-book_db}
@@ -37,13 +44,17 @@ services:
     restart: unless-stopped
     environment:
       SPRING_PROFILES_ACTIVE: docker
-      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-book_db}
+      # Default: container "db". Override di .env untuk PostgreSQL di host.
+      DB_URL: ${DB_URL:-jdbc:postgresql://db:5432/${DB_NAME:-book_db}}
       DB_USER: ${DB_USER:-postgres}
       DB_PASS: ${DB_PASS:?DB_PASS wajib diisi di .env}
       TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
     depends_on:
       db:
         condition: service_healthy     # API menunggu PostgreSQL siap
+        required: false                # diabaikan bila profile local-db tidak aktif
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # akses PostgreSQL yang terinstall di host
     healthcheck:
       test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q UP" ]
       interval: 10s

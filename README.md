@@ -79,6 +79,7 @@ Konvensi penamaan: **`Vx_DDMMYYYY_HHMM__description.sql`**
 
 ```shell
 cp .env.example .env     # isi DB_PASS & GRAFANA_ADMIN_PASSWORD (.env TIDAK di-commit)
+                         # COMPOSE_PROFILES=local-db -> PostgreSQL ikut jalan sebagai container
 docker compose up -d --build
 docker compose ps        # tunggu db, api, gateway -> (healthy)
 ```
@@ -148,7 +149,9 @@ push/PR ─► build-test ──────────────► image �
   * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
   * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
   * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
-  * Di server: Docker + Compose, file `.env`, dan `docker login ghcr.io` bila package private.
+  * Di server: Docker + Compose dan file `.env`. Image GHCR public, tidak perlu `docker login`.
+  * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
+    [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): `COMPOSE_PROFILES=` kosong + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
 
 ## Observability
 
