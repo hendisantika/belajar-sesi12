@@ -30,8 +30,7 @@ class SpringBootRestApiPostgresqlApplicationTests {
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:19-alpine3.24");
 
-    /** Sama seperti contoh curl Swagger: -H 'accept: application/vnd.hal+json' */
-    private static final String HAL_ACCEPT = "application/vnd.hal+json";
+    private static final String JSON_ACCEPT = "application/json";
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -127,62 +126,48 @@ class SpringBootRestApiPostgresqlApplicationTests {
     }
 
     @Test
-    void getBooksShouldReturnHalPageWithLinks() throws Exception {
-        HttpResponse<String> response = get("/api/books?size=1&sort=name,asc", null, HAL_ACCEPT);
+    void getBooksShouldReturnSpringDataPage() throws Exception {
+        HttpResponse<String> response = get("/api/books?size=1&sort=name,asc", null, JSON_ACCEPT);
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
-                ct -> assertThat(ct).contains("hal+json"));
+                ct -> assertThat(ct).startsWith("application/json"));
         assertThat(compact(response.body()))
-                .contains("\"_embedded\":{\"books\":[")
+                .startsWith("{\"content\":[{")
                 .contains("\"id\":")
                 .contains("\"page\":{")
                 .contains("\"size\":1,")
                 .contains("\"number\":0")
-                .contains("\"first\":{\"href\":")
-                .contains("\"next\":{\"href\":")
-                .contains("\"last\":{\"href\":")
-                .contains("/api/books/");
+                .contains("\"totalPages\":")
+                .doesNotContain("_embedded")
+                .doesNotContain("_links");
     }
 
     @Test
     void getBooksShouldCapPageSizeAndRejectUnknownSort() throws Exception {
-        assertThat(hal("/api/books?size=1000")).contains("\"size\":100,");
-        assertThat(get("/api/books?sort=tags,asc", null, HAL_ACCEPT).statusCode()).isEqualTo(400);
-        assertThat(get("/api/books?createdFrom=bukan-tanggal", null, HAL_ACCEPT).statusCode()).isEqualTo(400);
+        assertThat(json("/api/books?size=1000")).contains("\"size\":100,");
+        assertThat(get("/api/books?sort=tags,asc", null, JSON_ACCEPT).statusCode()).isEqualTo(400);
+        assertThat(get("/api/books?createdFrom=bukan-tanggal", null, JSON_ACCEPT).statusCode()).isEqualTo(400);
     }
 
     @Test
     void getBooksShouldSupportDynamicQuery() throws Exception {
         // name: contains + case-insensitive
-        assertThat(hal("/api/books?name=NARU"))
+        assertThat(json("/api/books?name=NARU"))
                 .contains("\"Naruto\"").doesNotContain("\"One Piece\"");
         // tag: persis, case-insensitive
-        assertThat(hal("/api/books?tag=PIRATE"))
+        assertThat(json("/api/books?tag=PIRATE"))
                 .contains("\"One Piece\"").doesNotContain("\"Naruto\"");
         // kombinasi (AND) -> tidak ada yang cocok -> _embedded.books kosong, bukan hilang
-        String none = hal("/api/books?name=naruto&tag=pirate");
-        assertThat(none).contains("\"books\":[]").contains("\"totalElements\":0");
+        String none = json("/api/books?name=naruto&tag=pirate");
+        assertThat(none).contains("\"content\":[]").contains("\"totalElements\":0");
         // rentang waktu dibuat
-        assertThat(hal("/api/books?createdTo=2000-01-01T00:00:00Z"))
+        assertThat(json("/api/books?createdTo=2000-01-01T00:00:00Z"))
                 .contains("\"totalElements\":0");
-        assertThat(hal("/api/books?createdFrom=2000-01-01T00:00:00Z&name=one"))
+        assertThat(json("/api/books?createdFrom=2000-01-01T00:00:00Z&name=one"))
                 .contains("\"One Piece\"");
         // wildcard LIKE di-escape: "%" dicari sebagai karakter biasa
-        assertThat(hal("/api/books?name=%25")).contains("\"totalElements\":0");
-    }
-
-    @Test
-    void halLinksShouldUseForwardedHostFromGateway() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/books?size=1"))
-                .header("Accept", HAL_ACCEPT)
-                .header("X-Forwarded-Host", "dev.example.com:8080")
-                .header("X-Forwarded-Proto", "http")
-                .GET().build();
-
-        String body = http.send(request, HttpResponse.BodyHandlers.ofString()).body();
-
-        assertThat(body).contains("http://dev.example.com:8080/api/books");
+        assertThat(json("/api/books?name=%25")).contains("\"totalElements\":0");
     }
 
     @Test
@@ -214,9 +199,9 @@ class SpringBootRestApiPostgresqlApplicationTests {
         return get(path, correlationId, null);
     }
 
-    /** GET dengan Accept HAL, body dipadatkan (HAL di-render pretty-print) agar mudah di-assert. */
-    private String hal(String path) throws Exception {
-        return compact(get(path, null, HAL_ACCEPT).body());
+    /** GET JSON, body dipadatkan agar mudah di-assert. */
+    private String json(String path) throws Exception {
+        return compact(get(path, null, JSON_ACCEPT).body());
     }
 
     private static String compact(String json) {

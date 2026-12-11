@@ -39,7 +39,7 @@ app:
 server:
   port: 8080
   shutdown: graceful
-  # Hormati X-Forwarded-* dari gateway nginx -> link HAL (_links) memakai host:port publik
+  # Hormati X-Forwarded-* dari gateway nginx -> URL absolut (mis. redirect /swagger-ui.html) memakai host:port publik
   forward-headers-strategy: framework
 
 # ---------------------------------------------------------------------

@@ -16,10 +16,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
-import org.springframework.data.web.PagedResourcesAssembler;
-import org.springframework.hateoas.EntityModel;
-import org.springframework.hateoas.MediaTypes;
-import org.springframework.hateoas.PagedModel;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -34,9 +31,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Set;
-
-import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
-import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 
 /**
  * Created by IntelliJ IDEA.
@@ -53,7 +47,6 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 @RequestMapping("/api/books")
 public class BookRestController {
 
-    static final String VND_HAL_JSON_VALUE = "application/vnd.hal+json";
     static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> SORTABLE = Set.of("id", "name", "description", "createdAt", "updatedAt");
@@ -61,14 +54,11 @@ public class BookRestController {
     private static final Logger log = LoggerFactory.getLogger(BookRestController.class);
 
     private final BookRepository repository;
-    private final PagedResourcesAssembler<Book> pagedAssembler;
     private final Counter booksAdded;
     private final Counter booksRemoved;
 
-    public BookRestController(BookRepository repository, PagedResourcesAssembler<Book> pagedAssembler,
-                              MeterRegistry meterRegistry) {
+    public BookRestController(BookRepository repository, MeterRegistry meterRegistry) {
         this.repository = repository;
-        this.pagedAssembler = pagedAssembler;
         // Metrics bisnis (Counter: nilai yang hanya naik) -> books_added_total di (hindari suffix "_created", reserved di OpenMetrics) /actuator/prometheus
         this.booksAdded = Counter.builder("books.added")
                 .description("Jumlah buku yang berhasil dibuat")
@@ -88,8 +78,9 @@ public class BookRestController {
     }
 
     /**
-     * Pagination + dynamic query. Respons HAL ({@code _embedded.books}, {@code _links}, {@code page}).
-     * Satu handler untuk semua kombinasi filter: OpenAPI hanya mengizinkan satu operasi per path + method.
+     * Pagination (Spring Data JPA {@link Page}) + dynamic query ({@link BookSpecifications}).
+     * Dibungkus {@link PagedModel} -> JSON stabil {@code {content:[...], page:{size,number,totalElements,totalPages}}}
+     * (jangan serialisasi {@code PageImpl} langsung: strukturnya tidak dijamin stabil).
      */
     @Operation(summary = "Daftar buku (pagination & dynamic query)",
             description = """
@@ -98,17 +89,14 @@ public class BookRestController {
                     `createdFrom` / `createdTo`: rentang waktu dibuat (ISO-8601).
                     Pagination: `page` (mulai 0), `size` (default 20, maks 100),
                     `sort` (`id`, `name`, `description`, `createdAt`, `updatedAt`), mis. `sort=name,asc`.""")
-    @GetMapping(produces = {MediaTypes.HAL_JSON_VALUE, VND_HAL_JSON_VALUE, MediaType.APPLICATION_JSON_VALUE})
-    public ResponseEntity<PagedModel<EntityModel<Book>>> getBooks(
+    @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<PagedModel<Book>> getBooks(
             @ParameterObject BookSearchCriteria criteria,
             @ParameterObject @PageableDefault(size = DEFAULT_PAGE_SIZE, sort = "id") Pageable pageable) {
         Page<Book> page = repository.findAll(BookSpecifications.matches(criteria), sanitize(pageable));
         log.debug("Book search criteria={} page={} size={} total={}",
                 criteria, page.getNumber(), page.getSize(), page.getTotalElements());
-        PagedModel<EntityModel<Book>> model = page.isEmpty()
-                ? emptyPage(page)
-                : pagedAssembler.toModel(page, this::toModel);
-        return ResponseEntity.ok(model);
+        return ResponseEntity.ok(new PagedModel<>(page));
     }
 
     @Operation(summary = "Detail buku berdasarkan id (404 bila tidak ada)")
@@ -143,16 +131,6 @@ public class BookRestController {
         repository.deleteAll();
         booksRemoved.increment(count);
         log.warn("All books deleted count={}", count);
-    }
-
-    private EntityModel<Book> toModel(Book book) {
-        return EntityModel.of(book, linkTo(methodOn(BookRestController.class).getBookWithId(book.getId())).withSelfRel());
-    }
-
-    @SuppressWarnings("unchecked")
-    private PagedModel<EntityModel<Book>> emptyPage(Page<Book> page) {
-        // _embedded.books = [] (bukan _embedded hilang) agar klien tidak perlu kasus khusus
-        return (PagedModel<EntityModel<Book>>) (PagedModel<?>) pagedAssembler.toEmptyModel(page, Book.class);
     }
 
     /**
