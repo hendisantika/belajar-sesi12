@@ -44,7 +44,7 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
                                                   │ scrape 15s
               Prometheus 127.0.0.1:9090 (native) ─┘ ◄── Grafana 127.0.0.1:3000 (native) ──► Loki 127.0.0.1:3100 (native)
                └ scrape node-exporter 127.0.0.1:9100     ▲                             └──► Tempo 127.0.0.1:3200 (native)
-  laptop ── ssh -L 3000 -L 9090 (tunnel) ────────────────┘                                  ▲ log & span
+  laptop ── ssh -L 13000 -L 19090 (tunnel) ──────────────┘                                  ▲ log & span
                                      Alloy (native) ─ log container api & gateway (docker.sock)
                                                     ─ span OTLP dari api via host.docker.internal:4318 (IP docker0)
                                      (monitoring, log & trace tidak dibuka ke publik)
@@ -52,6 +52,7 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
   laptop ─► :8080/actuator/** ─► gateway ─► api   (dev: GATEWAY_ACTUATOR=full, semua endpoint kecuali heapdump)
 ```
 
+Akses Grafana dev (tunnel port lokal `13000`, login `admin`): [observability-dev langkah 3](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
 Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus, Grafana, Loki, Tempo & Alloy).
 Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prometheus down)? → [runbook troubleshooting](docs/troubleshooting.md).
 

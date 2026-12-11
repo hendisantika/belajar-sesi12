@@ -27,7 +27,7 @@ Terkait di README:
       │     ▲ scrape 15s        node-exporter 127.0.0.1:9100 (metrics OS)
       │ Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000) ──► Loki  (native, 127.0.0.1:3100)
       │                                            ▲                          └──► Tempo (native, 127.0.0.1:3200)
-      │ laptop ── ssh -L 3000 -L 9090 ─────────────┘                                  ▲ log    ▲ span (OTLP gRPC :4317)
+      │ laptop ── ssh -L 13000 -L 19090 ───────────┘                                  ▲ log    ▲ span (OTLP gRPC :4317)
       │                                                       Alloy (native) ─────────┴────────┘
       ├── log stdout (json-file) ─────────────────────────────► docker.sock
       └── span OTLP HTTP host.docker.internal:4318 ───────────► 172.17.0.1:4318 (IP docker0, bukan publik)
@@ -235,22 +235,53 @@ Service tidak *active* / port tidak listen → `sudo journalctl -u grafana-serve
 
 ## 3. Akses dari laptop (SSH tunnel)
 
-*(laptop)*
+Grafana & Prometheus dev **tidak dibuka ke internet** (hanya `127.0.0.1` di server) → akses lewat SSH tunnel.
+
+*(laptop)* buka tunnel dan **biarkan terminal ini tetap jalan** selama memakai Grafana:
 
 ```bash
-ssh -p <DEV_PORT> -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <DEV_USERNAME>@<DEV_HOST>
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N \
+  -L 13000:127.0.0.1:3000 \
+  -L 19090:127.0.0.1:9090 \
+  <DEV_USERNAME>@<DEV_HOST>
 ```
 
-User, host & port SSH sama dengan yang dipakai pipeline deploy ([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)); tambahkan
-`-i ~/.ssh/belajar-sesi12-deploy` bila kunci itu bukan kunci default di laptop.
+User, host & port SSH sama dengan yang dipakai pipeline deploy ([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
-Buka:
+> **Kenapa port lokal 13000/19090, bukan 3000/9090?** Stack Compose di laptop (profile `observability`,
+> [README → Menjalankan](../README.md#menjalankan)) sudah memakai `127.0.0.1:3000` (Grafana lokal) & `:9090`
+> (Prometheus lokal). Dengan `-L 3000:...` tunnel gagal (*Address already in use*) atau yang terbuka justru
+> Grafana **lokal**, bukan dev. Bila stack lokal tidak jalan, `-L 3000:127.0.0.1:3000` juga boleh.
 
-* Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
-  (panel & metrics dijelaskan di [README → Observability](../README.md#observability))
-* Prometheus: http://localhost:9090/targets (job `book-service`, `node`, `loki`, `tempo`, `alloy`, `prometheus` harus **UP**)
-* Log (Loki): Grafana → *Explore* → datasource **Loki** → `{service="api"}` ([langkah 6](#6-loki--alloy-log-container))
-* Trace (Tempo): Grafana → *Explore* → datasource **Tempo** → *Search* / TraceQL ([langkah 7](#7-tempo-tracing--korelasi-log--trace))
+Buka di browser:
+
+* Grafana dev: **http://localhost:13000**
+* Prometheus dev: http://localhost:19090/targets (job `book-service`, `node`, `loki`, `tempo`, `alloy`, `prometheus` harus **UP**)
+
+**Login Grafana:** user `admin`, password yang di-set saat [langkah 2.4](#24-start--set-password-admin) (tidak disimpan di
+repo maupun GitHub). Lupa password → reset di server (password dibaca lewat prompt, tidak masuk history shell):
+
+```bash
+ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy <DEV_USERNAME>@<DEV_HOST>
+read -rsp 'Password admin Grafana baru: ' GPW; echo
+sudo -u grafana grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+  admin reset-admin-password "$GPW"
+unset GPW
+```
+
+Yang bisa dilihat:
+
+| Kebutuhan | Di Grafana |
+|---|---|
+| Dashboard aplikasi | *Dashboards → Sesi 12 → Book Service - Sesi 12* (panel & metrics: [README → Observability](../README.md#observability)) |
+| Log | *Explore* → datasource **Loki** → `{service="api"}` atau `{env="dev"} \| correlationId="<id>"` ([langkah 6](#6-loki--alloy-log-container)) |
+| Trace | *Explore* → datasource **Tempo** → *Search*, atau TraceQL `{ resource.service.name = "book-service" }` ([langkah 7](#7-tempo-tracing--korelasi-log--trace)) |
+| Log → trace | baris log Loki → field `traceId` → **Lihat trace di Tempo** |
+| Trace → log | span di Tempo → **Logs for this span** |
+
+> Halaman tidak terbuka → pastikan terminal tunnel masih jalan (tidak ada error `bind`/`Connection refused`).
+> Login `admin` ditolak → reset password di atas (wajib `--config`, agar database Grafana yang dipakai service yang diubah).
+> Detail: [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*).
 
 Membaca sinyal → tindakan:
 
@@ -260,9 +291,6 @@ Membaca sinyal → tindakan:
 | `BookServiceHighLatencyP95` (> 500 ms), `BookServiceDbPoolExhausted` | `/actuator/metrics/hikaricp.connections.pending`, `/actuator/threaddump` | [Tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (HikariCP timeout) & [perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container) |
 | Heap / GC pause naik, restart karena OOM | `/actuator/metrics/jvm.memory.used?tag=area:heap`, `/actuator/info` (GC & flag JVM) | [Diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) (`jcmd GC.heap_info`, `Thread.print`, `VM.flags`) |
 
-> Port 3000/9090 lokal bentrok dengan stack Compose di laptop? Pakai port lain, mis. `-L 13000:127.0.0.1:3000`.
-> Halaman tidak terbuka atau login `admin` ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*):
-> pastikan tunnel masih jalan dan password di-reset dengan `--config` ([langkah 2.4](#24-start--set-password-admin)).
 
 ### 3.1 Actuator lengkap lewat gateway (dev)
 
