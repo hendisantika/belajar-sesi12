@@ -43,14 +43,16 @@ Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di *
               (container, deploy via pipeline)    ▲
                                                   │ scrape 15s
               Prometheus 127.0.0.1:9090 (native) ─┘ ◄── Grafana 127.0.0.1:3000 (native) ──► Loki 127.0.0.1:3100 (native)
-               └ scrape node-exporter 127.0.0.1:9100     ▲                                    ▲ push
-  laptop ── ssh -L 3000 -L 9090 (tunnel) ────────────────┘       Alloy (native) ─ log container api & gateway
-                                                                 (monitoring & log tidak dibuka ke publik)
+               └ scrape node-exporter 127.0.0.1:9100     ▲                             └──► Tempo 127.0.0.1:3200 (native)
+  laptop ── ssh -L 3000 -L 9090 (tunnel) ────────────────┘                                  ▲ log & span
+                                     Alloy (native) ─ log container api & gateway (docker.sock)
+                                                    ─ span OTLP dari api via host.docker.internal:4318 (IP docker0)
+                                     (monitoring, log & trace tidak dibuka ke publik)
 
   laptop ─► :8080/actuator/** ─► gateway ─► api   (dev: GATEWAY_ACTUATOR=full, semua endpoint kecuali heapdump)
 ```
 
-Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus, Grafana, Loki & Alloy).
+Setup: [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (aplikasi) & [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (Prometheus, Grafana, Loki, Tempo & Alloy).
 Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prometheus down)? → [runbook troubleshooting](docs/troubleshooting.md).
 
 ## Tech stack
@@ -58,7 +60,7 @@ Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prom
 * Java 25 (Eclipse Temurin), Spring Boot 4.2 (Web MVC, Data JPA, Data REST)
 * PostgreSQL 19 (alpine 3.24) + **Flyway** (`ddl-auto: validate`)
 * springdoc-openapi 3 (Swagger UI / OpenAPI 3), Spring Data JPA pagination (`PagedModel`), JPA Specification (dynamic query)
-* Spring Boot Actuator, Micrometer (Prometheus registry, Tracing Brave)
+* Spring Boot Actuator, Micrometer (Prometheus registry, Tracing → OpenTelemetry + exporter OTLP)
 * Testcontainers 2 (integration test)
 * Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana
 * GitHub Actions + Trivy (SCA & image scan), GHCR
@@ -296,6 +298,8 @@ push/PR ─► build-test ──────────────► image �
     Dev server memakai `dockerhub` → [langkah 5 di `docs/deploy-dev-server.md`](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub).
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
+  * Tracing: variable `OTLP_TRACING_ENABLED`, `OTLP_TRACING_ENDPOINT`, `TRACING_SAMPLING`. Environment `development` =
+    `true` / `http://host.docker.internal:4318/v1/traces` / `1.0` (span ke Tempo); tanpa variable → span tidak dikirim.
   * Actuator: variable `GATEWAY_ACTUATOR`, `ACTUATOR_EXPOSURE_INCLUDE`, `ACTUATOR_EXPOSURE_EXCLUDE`. Environment `development` =
     `full` / `*` / `heapdump` (actuator lengkap); environment `production` nanti **tanpa** variable ini → hanya `GET /actuator/health`
     ([Observability](#observability), [observability-dev 3.1](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
@@ -320,7 +324,7 @@ push/PR ─► build-test ──────────────► image �
 |---|---|
 | Health | `/actuator/health`, `/actuator/health/liveness` (proses hidup), `/actuator/health/readiness` (termasuk DB) |
 | Metrics | `/actuator/prometheus` — HTTP latency histogram, JVM, HikariCP, metrics bisnis `books_added_total`, `books_removed_total` |
-| Tracing | Micrometer Tracing (Brave), `traceId`/`spanId` otomatis di log, sampling 10% (`TRACING_SAMPLING`) |
+| Tracing | Micrometer Tracing → **OpenTelemetry**, `traceId`/`spanId` otomatis di setiap log (termasuk access log), `correlationId` jadi atribut span `correlation.id`, sampling 10% (`TRACING_SAMPLING`). Export span OTLP hanya bila `OTLP_TRACING_ENABLED=true` (`OTLP_TRACING_ENDPOINT`). Dev server: sampling 1.0 → **Alloy → Tempo**, lompat log ↔ trace di Grafana → [observability-dev langkah 7](docs/observability-dev-server.md#7-tempo-tracing--korelasi-log--trace) |
 | Log | Profile `docker`: JSON **ECS** (siap ELK/Loki) berisi `correlationId`, `traceId`, `spanId`; gateway nginx juga log JSON. Dev server: dikirim **Alloy → Loki**, dicari di Grafana *Explore* (label `service`, `level`; `correlationId` sebagai structured metadata) → [observability-dev langkah 6](docs/observability-dev-server.md#6-loki--alloy-log-container) |
 | Alert | [`alert-rules.yml`](observability/prometheus/alert-rules.yml): service down, error rate 5xx > 5%, latency p95 > 500ms, pool HikariCP habis ([alert → tindakan](docs/observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel)) |
 
@@ -373,7 +377,7 @@ Contoh lengkap: [observability-dev langkah 3.1](docs/observability-dev-server.md
 Config gateway adalah **template** ([`gateway/templates/default.conf.template`](gateway/templates/default.conf.template)):
 image nginx me-render `${GATEWAY_*}` saat container start; `deploy.sh` me-render ulang sebelum reload.
 
-Dev server: Prometheus, Grafana, Loki & Alloy di-install manual (native, localhost-only, akses via SSH tunnel) →
+Dev server: Prometheus, Grafana, Loki, Tempo & Alloy di-install manual (native, localhost-only, akses via SSH tunnel) →
 [`docs/observability-dev-server.md`](docs/observability-dev-server.md):
 
 | Langkah | Isi |
@@ -386,6 +390,7 @@ Dev server: Prometheus, Grafana, Loki & Alloy di-install manual (native, localho
 | [4. Bersihkan sisa container](docs/observability-dev-server.md#4-bersihkan-sisa-container-observability-dari-deploy-lama) | hapus container/volume Prometheus/Grafana dari deploy lama |
 | [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
 | [6. Loki & Alloy](docs/observability-dev-server.md#6-loki--alloy-log-container) | log container `api` & `gateway` → Loki (retensi 15 hari), datasource Loki + link `correlationId`, contoh LogQL |
+| [7. Tempo & korelasi log ↔ trace](docs/observability-dev-server.md#7-tempo-tracing--korelasi-log--trace) | span OTLP → Alloy → Tempo (retensi 15 hari), datasource Tempo, link `traceId` Loki ↔ Tempo, TraceQL `correlation.id` |
 
 Verifikasi: [Prometheus (1.4)](docs/observability-dev-server.md#14-verifikasi) (target `book-service` **up**, 4 alert rules) &
 [Grafana (2.5)](docs/observability-dev-server.md#25-verifikasi). Bermasalah → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)

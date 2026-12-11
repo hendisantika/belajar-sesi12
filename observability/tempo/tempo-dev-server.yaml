@@ -1,0 +1,53 @@
+# =====================================================================
+# Tempo terinstall NATIVE di dev server (paket apt Grafana, bukan container).
+# Menyalin ke: /etc/tempo/config.yml  (lihat docs/observability-dev-server.md langkah 7)
+# Monolithic, storage lokal, HANYA listen di localhost, retensi 15 hari.
+# Span dikirim oleh Alloy (receiver OTLP di IP docker0) -> OTLP gRPC 127.0.0.1:4317.
+# =====================================================================
+stream_over_http_enabled: true
+
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: 3200
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9097              # 9095 default; 9096 dipakai Loki
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 127.0.0.1:4317
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/lib/tempo/wal
+    local:
+      path: /var/lib/tempo/blocks
+
+# Tempo 3.x: retensi diatur backend_scheduler/backend_worker (blok "compactor" sudah tidak ada)
+backend_scheduler:
+  local_work_path: /var/lib/tempo/scheduler
+  provider:
+    compaction:
+      compaction:
+        block_retention: 360h         # 15 hari, sama dengan Prometheus & Loki
+
+backend_worker:
+  compaction:
+    block_retention: 360h
+
+live_store:
+  wal:
+    path: /var/lib/tempo/live-store/traces
+  shutdown_marker_dir: /var/lib/tempo/live-store/shutdown-marker
+
+block_builder:
+  wal:
+    path: /var/lib/tempo/block-builder/traces
+
+usage_report:
+  reporting_enabled: false

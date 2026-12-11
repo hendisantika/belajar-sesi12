@@ -1,4 +1,4 @@
-# Install Prometheus, Grafana & Loki di Dev Server (manual)
+# Install Prometheus, Grafana, Loki & Tempo di Dev Server (manual)
 
 Deploy CI ke dev server **hanya** menjalankan aplikasi (`api` + `gateway`). Observability stack
 di-install sekali secara manual sebagai service native (systemd), terpisah dari siklus deploy aplikasi.
@@ -24,17 +24,19 @@ Terkait di README:
 
 ```
  book-service (container api) ── publish 127.0.0.1:8081/actuator/prometheus
-            ▲ scrape 15s        node-exporter 127.0.0.1:9100 (metrics OS)
- Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000) ──► Loki (native, 127.0.0.1:3100)
-                                              ▲                                   ▲ push
- laptop ── ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ──┘   Alloy (native) ─┘ baca log container api & gateway
-                                                                   (docker.sock)      (tidak dibuka ke publik)
+      │     ▲ scrape 15s        node-exporter 127.0.0.1:9100 (metrics OS)
+      │ Prometheus (native, 127.0.0.1:9090) ◄── Grafana (native, 127.0.0.1:3000) ──► Loki  (native, 127.0.0.1:3100)
+      │                                            ▲                          └──► Tempo (native, 127.0.0.1:3200)
+      │ laptop ── ssh -L 3000 -L 9090 ─────────────┘                                  ▲ log    ▲ span (OTLP gRPC :4317)
+      │                                                       Alloy (native) ─────────┴────────┘
+      ├── log stdout (json-file) ─────────────────────────────► docker.sock
+      └── span OTLP HTTP host.docker.internal:4318 ───────────► 172.17.0.1:4318 (IP docker0, bukan publik)
 
  laptop ── http://<DEV_HOST>:8080/actuator/** ── gateway ── api   (dev: GATEWAY_ACTUATOR=full, tanpa tunnel)
 ```
 
-Prometheus, Grafana, Loki, Alloy & node-exporter **hanya listen di `127.0.0.1`** → akses lewat SSH tunnel (Loki dibuka
-dari Grafana, tidak perlu tunnel sendiri). Actuator aplikasi di dev server dibuka lengkap lewat gateway
+Prometheus, Grafana, Loki, Tempo & node-exporter **hanya listen di `127.0.0.1`**; receiver OTLP Alloy hanya di IP
+`docker0` (`172.17.0.1`) → akses lewat SSH tunnel (Loki & Tempo dibuka dari Grafana, tidak perlu tunnel sendiri). Actuator aplikasi di dev server dibuka lengkap lewat gateway
 publik `:8080` (kecuali `heapdump`) → cek cepat tanpa tunnel, lihat [langkah 3.1](#31-actuator-lengkap-lewat-gateway-dev).
 
 Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai *(laptop)*.
@@ -246,8 +248,9 @@ Buka:
 
 * Grafana: http://localhost:3000 → login `admin` → *Dashboards → Sesi 12 → Book Service - Sesi 12*
   (panel & metrics dijelaskan di [README → Observability](../README.md#observability))
-* Prometheus: http://localhost:9090/targets (job `book-service`, `node`, `loki`, `alloy`, `prometheus` harus **UP**)
+* Prometheus: http://localhost:9090/targets (job `book-service`, `node`, `loki`, `tempo`, `alloy`, `prometheus` harus **UP**)
 * Log (Loki): Grafana → *Explore* → datasource **Loki** → `{service="api"}` ([langkah 6](#6-loki--alloy-log-container))
+* Trace (Tempo): Grafana → *Explore* → datasource **Tempo** → *Search* / TraceQL ([langkah 7](#7-tempo-tracing--korelasi-log--trace))
 
 Membaca sinyal → tindakan:
 
@@ -319,8 +322,8 @@ rm -rf /opt/book-service/observability
 ## 5. Rollback / uninstall
 
 ```bash
-sudo systemctl disable --now alloy loki grafana-server prometheus
-sudo apt remove -y alloy loki grafana prometheus
+sudo systemctl disable --now alloy tempo loki grafana-server prometheus
+sudo apt remove -y alloy tempo loki grafana prometheus
 sudo rm -f /etc/apt/sources.list.d/grafana.list /etc/apt/keyrings/grafana.gpg
 ```
 
@@ -426,6 +429,7 @@ Hasilnya 2 baris: access log `gateway` + log `api` dengan `correlationId` yang s
 | Satu request (gateway + api) | `{env="dev"} \| correlationId="<id>"` — atau klik link *Semua log request ini* di baris log |
 | Request 5xx di gateway | `{service="gateway"} \| json \| status >= 500` |
 | Request lambat (> 0,5 dtk) | `{service="gateway"} \| json \| requestTimeSec > 0.5` |
+| Log satu trace (dari Tempo) | `{env="dev"} \| traceId="<traceId>"` — atau klik link *Lihat trace di Tempo* di baris log |
 | Jumlah log per level (grafik) | `sum by (service, level) (count_over_time({env="dev"}[5m]))` |
 
 Catatan:
@@ -434,4 +438,97 @@ Catatan:
 * Container baru setelah deploy (image baru) otomatis ter-discover — tidak perlu ubah Alloy.
 * Baris non-JSON (banner start nginx/JVM) tetap masuk, tanpa label `level`.
 * Log tidak muncul → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Log dev tidak muncul di Loki*).
+
+## 7. Tempo (tracing) & korelasi log ↔ trace
+
+`book-service` mengirim **span** (Micrometer Tracing → OpenTelemetry, OTLP HTTP) ke Alloy, Alloy meneruskannya ke
+**Tempo**. Setiap log aplikasi berisi `traceId`/`spanId` yang sama dengan span-nya, jadi di Grafana bisa lompat dua arah:
+
+| Dari | Ke | Cara |
+|---|---|---|
+| Log (Loki) | Trace (Tempo) | baris log → field `traceId` → link **Lihat trace di Tempo** |
+| Trace (Tempo) | Log (Loki) | span → tombol **Logs for this span** → `{env="dev"} \| traceId="..."` |
+| `correlationId` (gateway/klien) | Trace | TraceQL `{ span.correlation.id = "<id>" }` (atribut span dari `CorrelationIdFilter`) |
+
+### 7.1 Install & konfigurasi
+
+```bash
+sudo apt-get install -y tempo
+```
+
+> Sama seperti Loki, paket `tempo` **langsung start** dengan config bawaan yang listen di **`0.0.0.0`** (`3200`, `4317`,
+> `9095`) dan menyimpan data di `/var/tempo`. Pasang config repo segera.
+
+*(laptop)* kirim file: `scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy observability/tempo/tempo-dev-server.yaml
+observability/alloy/config-dev-server.alloy observability/grafana/provisioning/datasources/*-dev-server.yml
+observability/prometheus/prometheus-dev-server.yml <DEV_USERNAME>@<DEV_HOST>:/tmp/`
+
+Di server:
+
+```bash
+# Tempo: localhost-only, storage lokal /var/lib/tempo, retensi 15 hari
+sudo cp -p /etc/tempo/config.yml /etc/tempo/config.yml.bak-$(date +%Y%m%d%H%M)
+sudo install -d -o tempo -g nogroup -m 750 /var/lib/tempo
+sudo install -m 644 /tmp/tempo-dev-server.yaml /etc/tempo/config.yml
+sudo systemctl restart tempo && sudo rm -rf /var/tempo          # sisa data config bawaan
+
+# Alloy: receiver OTLP di 172.17.0.1:4318 -> harus start SETELAH Docker membuat docker0
+sudo install -m 644 /tmp/config-dev-server.alloy /etc/alloy/config.alloy
+sudo install -d /etc/systemd/system/alloy.service.d
+printf '[Unit]\nAfter=docker.service\nWants=docker.service\n' | sudo tee /etc/systemd/system/alloy.service.d/after-docker.conf
+sudo systemctl daemon-reload && sudo systemctl restart alloy
+
+# Prometheus (job tempo) & Grafana (datasource Tempo + link traceId di Loki)
+sudo install -m 644 /tmp/prometheus-dev-server.yml /etc/prometheus/prometheus.yml && sudo systemctl reload prometheus
+sudo install -m 640 -o root -g grafana /tmp/loki-dev-server.yml  /etc/grafana/provisioning/datasources/loki.yml
+sudo install -m 640 -o root -g grafana /tmp/tempo-dev-server.yml /etc/grafana/provisioning/datasources/tempo.yml
+sudo systemctl restart grafana-server
+```
+
+| File di repo | Di server | Isi |
+|---|---|---|
+| [`observability/tempo/tempo-dev-server.yaml`](../observability/tempo/tempo-dev-server.yaml) | `/etc/tempo/config.yml` | `127.0.0.1:3200` (HTTP), `:4317` (OTLP gRPC), `:9097` (gRPC internal); semua path di `/var/lib/tempo`; retensi 360 jam (Tempo 3: di `backend_scheduler`/`backend_worker`) |
+| [`observability/alloy/config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) | `/etc/alloy/config.alloy` | + `otelcol.receiver.otlp` (`172.17.0.1:4318`) → batch → Tempo; `traceId`/`spanId` log → structured metadata Loki |
+| [`.../datasources/tempo-dev-server.yml`](../observability/grafana/provisioning/datasources/tempo-dev-server.yml) | `/etc/grafana/provisioning/datasources/tempo.yml` | datasource `Tempo` (uid `tempo`), trace → log Loki |
+| [`.../datasources/loki-dev-server.yml`](../observability/grafana/provisioning/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | + derived field `traceId` → Tempo |
+
+### 7.2 Aplikasi: aktifkan export span (variable environment `development`)
+
+```bash
+gh variable set OTLP_TRACING_ENABLED  --repo $REPO --env development --body "true"
+gh variable set OTLP_TRACING_ENDPOINT --repo $REPO --env development --body "http://host.docker.internal:4318/v1/traces"
+gh variable set TRACING_SAMPLING      --repo $REPO --env development --body "1.0"   # dev: semua request ditrace
+```
+
+Berlaku setelah deploy berikutnya ([deploy-dev-server.md langkah 6](deploy-dev-server.md#6-deploy)). Default (lokal/CI/production
+tanpa variable): `OTLP_TRACING_ENABLED=false` → span **tidak** dikirim, `traceId` tetap ada di log; sampling 10%.
+
+### 7.3 Verifikasi
+
+```bash
+systemctl is-active tempo alloy                                  # active active
+ss -ltn | grep -E ':(3200|4317|4318|9097) '                      # 127.0.0.1 & 172.17.0.1:4318 saja
+curl -s 127.0.0.1:3200/ready                                     # ready
+docker exec sesi12-api-1 printenv OTLP_TRACING_ENABLED           # true
+curl -s 127.0.0.1:12345/metrics | grep -E '^otelcol_(receiver_accepted|exporter_sent|exporter_send_failed)_spans'
+```
+
+Satu request end-to-end *(laptop → server)*:
+
+```bash
+CID=trace-$(date +%s); curl -s -o /dev/null -H "X-Correlation-Id: $CID" http://<DEV_HOST>:8080/api/books; echo $CID
+# di server: traceId dari log, lalu trace-nya di Tempo
+TID=$(docker logs sesi12-api-1 2>&1 | grep "\"correlationId\":\"$CID\"" | tail -1 | jq -r .traceId)
+curl -s 127.0.0.1:3200/api/v2/traces/$TID | jq '[.trace.resourceSpans[].scopeSpans[].spans[].name]'   # ["http get /api/books"]
+```
+
+Di Grafana *Explore* → **Tempo** → TraceQL `{ resource.service.name = "book-service" }` atau
+`{ span.correlation.id = "<CID>" }` → buka trace → **Logs for this span**.
+
+Catatan:
+
+* Span baru bisa dicari (*Search*/TraceQL) setelah ± 30–60 detik; buka langsung per `traceId` bisa seketika.
+* Trace berisi span HTTP server (`http get /api/books`, status, durasi, `correlation.id`). Query JDBC belum di-instrument.
+* Gateway nginx tidak membuat span; `X-Correlation-Id` dari gateway menghubungkan access log gateway dengan trace.
+* Trace tidak muncul → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Trace tidak muncul di Tempo*).
 

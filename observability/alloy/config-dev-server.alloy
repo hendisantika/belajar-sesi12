@@ -1,11 +1,12 @@
 // =====================================================================
 // Grafana Alloy terinstall NATIVE di dev server (paket apt Grafana).
-// Menyalin ke: /etc/alloy/config.alloy  (lihat docs/observability-dev-server.md langkah 6)
-// Membaca log container project Compose "sesi12" (api & gateway) lewat Docker socket
-// lalu mengirimnya ke Loki lokal (127.0.0.1:3100).
+// Menyalin ke: /etc/alloy/config.alloy  (lihat docs/observability-dev-server.md langkah 6 & 7)
 //
-// Label (kardinalitas rendah): env, service, container, level.
-// correlationId -> structured metadata (bukan label; nilainya unik per request).
+// 1. LOG   : log container project Compose "sesi12" (api & gateway) lewat Docker socket -> Loki 127.0.0.1:3100
+//            Label (kardinalitas rendah): env, service, container, level.
+//            correlationId, traceId, spanId -> structured metadata (nilainya unik per request, bukan label).
+// 2. TRACE : receiver OTLP HTTP di IP docker0 172.17.0.1:4318 (dijangkau container lewat host.docker.internal,
+//            TIDAK di IP publik) -> batch -> Tempo 127.0.0.1:4317 (OTLP gRPC).
 // =====================================================================
 
 discovery.docker "sesi12" {
@@ -49,6 +50,8 @@ loki.process "sesi12" {
     expressions = {
       level         = "log.level || level",
       correlationId = "correlationId",
+      traceId       = "traceId",
+      spanId        = "spanId",
     }
   }
 
@@ -57,7 +60,11 @@ loki.process "sesi12" {
   }
 
   stage.structured_metadata {
-    values = { correlationId = "" }
+    values = {
+      correlationId = "",
+      traceId       = "",
+      spanId        = "",
+    }
   }
 
   forward_to = [loki.write.local.receiver]
@@ -66,5 +73,34 @@ loki.process "sesi12" {
 loki.write "local" {
   endpoint {
     url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}
+
+// ---------------------------------------------------------------------
+// TRACE: book-service (OTLP HTTP) -> Tempo
+// ---------------------------------------------------------------------
+otelcol.receiver.otlp "app" {
+  http {
+    endpoint = "172.17.0.1:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.batch.app.input]
+  }
+}
+
+otelcol.processor.batch "app" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "127.0.0.1:4317"
+
+    tls {
+      insecure = true
+    }
   }
 }

@@ -100,6 +100,10 @@ gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem
 gh variable set GATEWAY_ACTUATOR          --repo $REPO --env development --body "full"
 gh variable set ACTUATOR_EXPOSURE_INCLUDE --repo $REPO --env development --body "*"
 gh variable set ACTUATOR_EXPOSURE_EXCLUDE --repo $REPO --env development --body "heapdump"
+# Tracing ke Tempo (butuh Tempo & Alloy di server: observability-dev-server.md langkah 7)
+gh variable set OTLP_TRACING_ENABLED  --repo $REPO --env development --body "true"
+gh variable set OTLP_TRACING_ENDPOINT --repo $REPO --env development --body "http://host.docker.internal:4318/v1/traces"
+gh variable set TRACING_SAMPLING      --repo $REPO --env development --body "1.0"
 ```
 
 Variable actuator (hanya environment `development`):

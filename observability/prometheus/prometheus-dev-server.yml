@@ -30,10 +30,13 @@ scrape_configs:
         labels:
           env: dev
 
-  # Loki & Alloy (metrics internal: ingestion, error push)
+  # Loki, Tempo & Alloy (metrics internal: ingestion, error push/export)
   - job_name: loki
     static_configs:
       - targets: [ "127.0.0.1:3100" ]
+  - job_name: tempo
+    static_configs:
+      - targets: [ "127.0.0.1:3200" ]
   - job_name: alloy
     static_configs:
       - targets: [ "127.0.0.1:12345" ]

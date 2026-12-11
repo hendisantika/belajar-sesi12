@@ -56,6 +56,8 @@ services:
       DB_USER: ${DB_USER:-postgres}
       DB_PASS: ${DB_PASS:-}
       TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
+      OTLP_TRACING_ENABLED: ${OTLP_TRACING_ENABLED:-false}                              # dev: true
+      OTLP_TRACING_ENDPOINT: ${OTLP_TRACING_ENDPOINT:-http://localhost:4318/v1/traces}  # dev: Alloy di host.docker.internal:4318
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}      # false untuk production
       ACTUATOR_EXPOSURE_INCLUDE: ${ACTUATOR_EXPOSURE_INCLUDE:-health,info,prometheus}   # dev: *
       ACTUATOR_EXPOSURE_EXCLUDE: ${ACTUATOR_EXPOSURE_EXCLUDE:-}                         # dev: heapdump

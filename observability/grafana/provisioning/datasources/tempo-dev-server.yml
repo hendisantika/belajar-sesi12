@@ -1,0 +1,25 @@
+# =====================================================================
+# Datasource Tempo untuk Grafana NATIVE di dev server.
+# Menyalin ke: /etc/grafana/provisioning/datasources/tempo.yml  (docs/observability-dev-server.md langkah 7)
+# Trace -> log: tombol "Logs for this span" membuka log Loki dengan traceId yang sama.
+# =====================================================================
+apiVersion: 1
+datasources:
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://127.0.0.1:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        customQuery: true
+        query: '{env="dev"} | traceId="${__trace.traceId}"'
+      lokiSearch:
+        datasourceUid: loki
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false
