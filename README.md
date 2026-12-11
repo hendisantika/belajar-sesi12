@@ -284,17 +284,20 @@ push/PR ─► build-test ──────────────► image �
   * Dev server memakai **PostgreSQL yang terinstall di host** (bukan container `db`) → ikuti
     [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md): variable `COMPOSE_PROFILES` tanpa `local-db` + `DB_URL=jdbc:postgresql://host.docker.internal:5432/book_db`.
 
-    | Langkah | Isi |
-    |---|---|
-    | [1. Database & user](docs/deploy-dev-server.md#1-database--user-khusus-aplikasi) | `book_db` milik `book_app` (cukup untuk extension `pg_trgm` di V4) |
-    | [2. Izinkan koneksi dari Docker](docs/deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker) | `listen_addresses` + `pg_hba` untuk subnet Docker, PostgreSQL start setelah `docker.service` |
-    | [3. Uji dari network Docker](docs/deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy) | `psql` dari container sebelum deploy |
-    | [4. Konfigurasi & secret](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server) | secret/variable environment `development`, tanpa `.env` di server |
-    | [5. Registry Docker Hub](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub) | `DEPLOY_REGISTRY=dockerhub`, verifikasi, fallback ke GHCR |
-    | [6. Deploy](docs/deploy-dev-server.md#6-deploy) | verifikasi di server + tabel gejala deploy gagal → runbook |
-    | [7. Monitoring](docs/deploy-dev-server.md#7-langkah-berikutnya-monitoring) | lanjut ke Prometheus & Grafana native |
   * Deploy dev hanya menjalankan **`api` + `gateway`**. Prometheus & Grafana ada di profile `observability`
     (aktif di lokal/CI); di dev server di-install manual → [`docs/observability-dev-server.md`](docs/observability-dev-server.md) ([Prometheus](docs/observability-dev-server.md#1-prometheus), [Grafana](docs/observability-dev-server.md#2-grafana)).
+
+**Setup dev server** ([`docs/deploy-dev-server.md`](docs/deploy-dev-server.md)):
+
+| Langkah | Isi |
+|---|---|
+| [1. Database & user](docs/deploy-dev-server.md#1-database--user-khusus-aplikasi) | `book_db` milik `book_app` (cukup untuk extension `pg_trgm` di V4) |
+| [2. Izinkan koneksi dari Docker](docs/deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker) | `listen_addresses` + `pg_hba` untuk subnet Docker, PostgreSQL start setelah `docker.service` |
+| [3. Uji dari network Docker](docs/deploy-dev-server.md#3-uji-dari-dalam-network-docker-sebelum-deploy) | `psql` dari container sebelum deploy |
+| [4. Konfigurasi & secret](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server) | secret/variable environment `development`, tanpa `.env` di server |
+| [5. Registry Docker Hub](docs/deploy-dev-server.md#5-registry-image-docker-hub-deploy_registrydockerhub) | `DEPLOY_REGISTRY=dockerhub`, verifikasi, fallback ke GHCR |
+| [6. Deploy](docs/deploy-dev-server.md#6-deploy) | verifikasi di server + tabel gejala deploy gagal → runbook |
+| [7. Monitoring](docs/deploy-dev-server.md#7-langkah-berikutnya-monitoring) | lanjut ke Prometheus & Grafana native |
 
 ## Observability
 
