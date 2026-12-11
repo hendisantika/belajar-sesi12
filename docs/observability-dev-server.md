@@ -8,7 +8,8 @@ Terkait di README:
 * [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log) & daftar alert rules.
 * [Actuator info](../README.md#actuator-info-actuatorinfo-port-8081-localhost): isi `/actuator/info` (versi, commit, JVM, organisasi).
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
-* Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md).
+* Setup deploy dev server: [`deploy-dev-server.md`](deploy-dev-server.md) — dokumen ini adalah [langkah 7 (monitoring)](deploy-dev-server.md#7-langkah-berikutnya-monitoring)
+  setelah [deploy pertama *healthy*](deploy-dev-server.md#6-deploy).
 * Masalah aplikasi yang terlihat dari metrics/alert: [runbook troubleshooting](troubleshooting.md)
   ([diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa)).
 
@@ -30,13 +31,16 @@ Ganti placeholder berikut dengan nilai dev server Anda (sama dengan secret/varia
 | `<DEV_PORT>` | port SSH | variable `DEPLOY_PORT` |
 | `<DEV_USERNAME>` | user SSH | secret `DEPLOY_USER` |
 
+Secret/variable koneksi SSH di atas: [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server).
+
 ## 0. Prasyarat
 
 ```bash
 curl -s 127.0.0.1:8081/actuator/prometheus | grep -m1 books_added_total   # app sudah jalan
 ```
 
-Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)).
+Bila kosong, deploy aplikasi dulu (workflow CI/CD, lihat [README → CI/CD](../README.md#cicd-github-actions)
+dan [deploy-dev-server.md langkah 6](deploy-dev-server.md#6-deploy)).
 Container `api` ada tapi tidak *healthy* → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat).
 
 ## 1. Prometheus
@@ -95,9 +99,11 @@ curl -s 127.0.0.1:9090/api/v1/rules | grep -o '"name":"BookService[A-Za-z]*"'   
 Target `book-service` **down**:
 
 * `lastError` *connection refused* → container `api` mati / belum *healthy*: `docker compose ps` di `/opt/book-service`,
-  lalu [runbook: perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container).
+  lalu [runbook: perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container)
+  atau [tabel gejala deploy gagal](deploy-dev-server.md#6-deploy).
 * `lastError` *404* → endpoint `prometheus` tidak diekspos (cek `management.endpoints.web.exposure.include`).
-* Port berbeda dari 8081 → samakan target di `/etc/prometheus/prometheus.yml` dengan `API_HOST_PORT`.
+* Port berbeda dari 8081 → samakan target di `/etc/prometheus/prometheus.yml` dengan `API_HOST_PORT`
+  (variable environment `development`, [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
 > Paket Ubuntu juga memasang `prometheus-node-exporter` (metrics OS di `:9100`). Opsional: tambahkan job
 > `node` dengan target `127.0.0.1:9100` di `prometheus.yml` bila ingin memantau CPU/memori/disk server.
@@ -205,7 +211,9 @@ Membaca sinyal → tindakan:
 
 ## 4. Bersihkan sisa container observability dari deploy lama
 
-Deploy sebelumnya sempat membuat container Prometheus/Grafana (status `Created`, belum pernah jalan):
+Deploy sebelumnya sempat membuat container Prometheus/Grafana (status `Created`, belum pernah jalan). Sekarang
+deploy dev hanya `api` + `gateway` karena `COMPOSE_PROFILES` tanpa `observability`
+([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)):
 
 ```bash
 docker rm -f sesi12-prometheus-1 sesi12-grafana-1 2>/dev/null
