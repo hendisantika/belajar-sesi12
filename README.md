@@ -124,20 +124,21 @@ Screenshot Postman: [`docs/img`](docs/img).
 * **Build stage** `maven:3.9-eclipse-temurin-25`: `pom.xml` di-copy dulu → `dependency:go-offline` (layer cache), baru source.
 * **Runtime stage** `eclipse-temurin:25-jre-alpine`: hanya JRE + `app.jar`, `apk upgrade` (patch CVE OS), user **non-root** `app`.
 * `-XX:MaxRAMPercentage=75` → heap mengikuti limit memori container (limit 512m → heap max 384 MB).
-* `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version`/`revision` diisi CI dengan commit SHA.
+* `HEALTHCHECK` ke `/actuator/health/liveness`; label OCI `version` (run number) & `revision` (commit SHA) diisi CI.
 
 ## CI/CD (GitHub Actions)
 
 ```
 push/PR ─► build-test ──────────────► image ─────────────────────────────────► deploy
-           mvn verify (Testcontainers)   docker build -t ghcr.io/..:<sha>          (main + DEPLOY_ENABLED)
+           mvn verify (Testcontainers)   docker build -t ghcr.io/..:<run_number>          (main + DEPLOY_ENABLED)
            Trivy fs pom.xml (SCA gate)   Trivy image HIGH/CRITICAL (gate)          SSH -> deploy.sh
                                          smoke test Compose (health + log)         rollback bila unhealthy
-                                         push GHCR & Docker Hub :<sha> & :latest (main saja)
+                                         push GHCR & Docker Hub :<run_number> & :latest (main saja)
 ```
 
 * Image **hanya di-push bila semua gate lolos** (test, SCA, image scan, smoke test).
-* Tag image = 12 karakter commit SHA → mudah rollback.
+* Tag image = **GitHub run number** (`github.run_number`, mis. `:12`) → urut & mudah rollback. Commit SHA tetap
+  tercatat di label `org.opencontainers.image.revision` (`docker inspect`), dan run number di `org.opencontainers.image.version`.
 * Registry: **GHCR** `ghcr.io/hendisantika/belajar-sesi12` (selalu) dan **Docker Hub** (opsional) — tambahkan secrets
   `DOCKERHUB_USERNAME` + `DOCKERHUB_TOKEN` (*Docker Hub → Account settings → Personal access tokens*, scope Read & Write).
   Nama repository default `<username>/belajar-sesi12`, ubah lewat variable `DOCKERHUB_REPOSITORY`.

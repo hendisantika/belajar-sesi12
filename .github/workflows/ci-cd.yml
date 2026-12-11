@@ -1,6 +1,6 @@
 # =====================================================================
 # Sesi 12 - CI/CD: build & test -> SCA scan -> image build -> Trivy gate
-#                  -> smoke test (health/log) -> push GHCR (tag SHA) -> deploy SSH
+#                  -> smoke test (health/log) -> push GHCR & Docker Hub (tag run number) -> deploy SSH
 # Secret TIDAK ditulis di YAML; semua lewat GitHub Secrets / Variables.
 # =====================================================================
 name: CI/CD
@@ -80,13 +80,15 @@ jobs:
         id: meta
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-          TAG="${GITHUB_SHA::12}"
+          # Tag = GitHub run number (naik terus per run workflow -> mudah dibaca & rollback);
+          # commit SHA tetap tercatat di label org.opencontainers.image.revision
+          TAG="${GITHUB_RUN_NUMBER}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-      - name: Build image (tag = commit SHA)
+      - name: Build image (tag = GitHub run number)
         run: |
           docker build \
             --build-arg VERSION="$TAG" \
@@ -128,6 +130,7 @@ jobs:
           docker push "$IMAGE:$TAG"
           docker tag "$IMAGE:$TAG" "$IMAGE:latest"
           docker push "$IMAGE:latest"
+          echo "### GHCR: \`$IMAGE:$TAG\` (commit \`${GITHUB_SHA::12}\`)" >> "$GITHUB_STEP_SUMMARY"
 
       # Docker Hub (opsional): aktif bila secrets DOCKERHUB_USERNAME & DOCKERHUB_TOKEN diisi.
       # Repository default <username>/belajar-sesi12, override dengan variable DOCKERHUB_REPOSITORY.
@@ -149,7 +152,7 @@ jobs:
             docker tag "$IMAGE:$TAG" "$HUB_IMAGE:$t"
             docker push "$HUB_IMAGE:$t"
           done
-          echo "### Docker Hub: \`$HUB_IMAGE:$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Docker Hub: \`$HUB_IMAGE:$TAG\` (commit \`${GITHUB_SHA::12}\`)" >> "$GITHUB_STEP_SUMMARY"
 
   # -------------------------------------------------------------------
   # 3. Deploy via SSH (opsional). Aktifkan dengan repository variable

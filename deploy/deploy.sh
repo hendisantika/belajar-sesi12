@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =====================================================================
 # Dijalankan DI SERVER oleh job "deploy" (GitHub Actions via SSH):
-#   IMAGE=ghcr.io/<owner>/<repo> TAG=<sha> bash deploy.sh
+#   IMAGE=ghcr.io/<owner>/<repo> TAG=<run_number> bash deploy.sh
 #
 # Prasyarat di server: Docker + Compose plugin, file .env (tidak di-commit),
 # dan `docker login ghcr.io` bila package GHCR private.
