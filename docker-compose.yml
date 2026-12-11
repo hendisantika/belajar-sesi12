@@ -1,6 +1,7 @@
 # =====================================================================
 # Sesi 12 - Docker Compose: gateway + book-service + PostgreSQL
-#           + Prometheus + Grafana
+#           + Grafana stack (Prometheus, Grafana, Loki, Tempo, Alloy) -> profile "observability"
+#           Panduan: docs/observability-docker-compose.md
 #
 #   cp .env.example .env   # isi password, .env tidak di-commit
 #   docker compose up -d --build
@@ -132,15 +133,60 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-    depends_on: [ prometheus ]
+    depends_on: [ prometheus, loki, tempo ]
     ports:
       - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+    networks: [ backend ]
+
+  # ---- Log & trace (docs/observability-docker-compose.md) ----
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [ "observability" ]
+    restart: unless-stopped
+    command: [ "-config.file=/etc/loki/config.yaml" ]
+    volumes:
+      - ./observability/loki/loki-compose.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:${LOKI_HOST_PORT:-3100}:3100"
+    networks: [ backend ]
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    profiles: [ "observability" ]
+    restart: unless-stopped
+    command: [ "-config.file=/etc/tempo/config.yaml" ]
+    volumes:
+      - ./observability/tempo/tempo-compose.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "127.0.0.1:${TEMPO_HOST_PORT:-3200}:3200"
+    networks: [ backend ]
+
+  # Alloy: kirim log container api & gateway -> Loki, terima span OTLP dari api (alloy:4318) -> Tempo
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [ "observability" ]
+    restart: unless-stopped
+    user: "0"                                   # baca /var/run/docker.sock (lokal saja)
+    command: [ "run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data",
+               "--disable-reporting", "/etc/alloy/config.alloy" ]
+    volumes:
+      - ./observability/alloy/config-compose.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on: [ loki, tempo ]
+    ports:
+      - "127.0.0.1:${ALLOY_HOST_PORT:-12345}:12345"   # UI Alloy (status pipeline)
     networks: [ backend ]
 
 volumes:
   pgdata:
   prometheus-data:
   grafana-data:
+  loki-data:
+  tempo-data:
+  alloy-data:
 
 networks:
   backend:

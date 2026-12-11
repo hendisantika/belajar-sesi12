@@ -112,6 +112,7 @@ jobs:
           cp .env.example .env
           sed -i "s/^DB_PASS=.*/DB_PASS=$(openssl rand -hex 16)/" .env
           sed -i "s/^GRAFANA_ADMIN_PASSWORD=.*/GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)/" .env
+          sed -i "s/^OTLP_TRACING_ENABLED=.*/OTLP_TRACING_ENABLED=false/" .env   # smoke test tanpa Alloy/Tempo
           docker compose up -d --no-build --wait --wait-timeout 180 db api gateway
           curl -fsS localhost:8081/actuator/health/readiness
           curl -fsS -H 'X-Correlation-Id: ci-${{ github.run_id }}' localhost:8080/api/books > /dev/null

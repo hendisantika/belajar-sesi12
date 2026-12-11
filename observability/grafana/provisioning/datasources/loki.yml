@@ -1,0 +1,25 @@
+# Datasource Loki untuk Grafana Compose LOKAL (dev server: ../../dev-server/datasources/loki-dev-server.yml)
+apiVersion: 1
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        # klik correlationId -> semua log (gateway + api) request yang sama
+        - name: correlationId
+          matcherType: regex
+          matcherRegex: '"correlationId":"([0-9a-zA-Z._-]+)"'
+          datasourceUid: loki
+          url: '{env="local"} | correlationId="${__value.raw}"'
+          urlDisplayLabel: Semua log request ini
+        # klik traceId -> trace lengkap di Tempo
+        - name: traceId
+          matcherType: regex
+          matcherRegex: '"traceId":"([0-9a-f]{32})"'
+          datasourceUid: tempo
+          url: '${__value.raw}'
+          urlDisplayLabel: Lihat trace di Tempo

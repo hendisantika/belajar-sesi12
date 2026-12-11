@@ -1,0 +1,183 @@
+# Grafana Stack via Docker Compose (Prometheus, Grafana, Loki, Tempo & Alloy)
+
+Panduan menjalankan **Grafana stack lengkap** di laptop dengan Docker Compose, bersama aplikasi `book-service`.
+Fungsinya sama dengan instalasi native di dev server ([`observability-dev-server.md`](observability-dev-server.md)),
+tapi cukup satu perintah `docker compose up`, cocok untuk belajar atau mencoba dashboard, query log, dan trace
+sebelum menyentuh server.
+
+| Komponen | Image | Fungsi | URL di laptop |
+|---|---|---|---|
+| Prometheus | `prom/prometheus:v3.16.0` | scrape metrics `/actuator/prometheus`, alert rules | http://localhost:9090 |
+| Grafana | `grafana/grafana:13.3.2` | dashboard, *Explore* log & trace | http://localhost:3000 |
+| Loki | `grafana/loki:3.7.11` | penyimpanan & query log (LogQL) | http://localhost:3100 (API) |
+| Tempo | `grafana/tempo:3.1.2` | penyimpanan & query trace (TraceQL) | http://localhost:3200 (API) |
+| Alloy | `grafana/alloy:v1.22.1` | kirim log container → Loki, terima span OTLP → Tempo | http://localhost:12345 (UI) |
+
+Semua port di-publish **hanya ke `127.0.0.1`** (tidak bisa diakses dari jaringan lain).
+
+```
+                      ┌──────────── network Compose "backend" ──────────────────────────────┐
+ client ─► gateway ─► api (book-service) ──── span OTLP HTTP  alloy:4318 ──► Alloy ──► tempo:4317 ─► Tempo
+            │          │  ▲                                                    │
+            │          │  └── scrape /actuator/prometheus ◄── Prometheus       │ log (docker.sock)
+            └──────────┴──── log stdout (json-file) ──────────────────────────►┘ ──► loki:3100 ─► Loki
+                                                                                        ▲
+                                    Grafana :3000 ── datasource Prometheus, Loki, Tempo ─┘
+```
+
+Terkait: [README → Menjalankan](../README.md#menjalankan) · [README → Observability](../README.md#observability) ·
+dev server: [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook](troubleshooting.md).
+
+## 1. Prasyarat
+
+* Docker Engine / Docker Desktop dengan **Docker Compose v2** (`docker compose version`).
+* RAM bebas ± 2 GB untuk seluruh stack (aplikasi + PostgreSQL + 5 komponen observability).
+* Port `8080`, `8081`, `3000`, `3100`, `3200`, `9090`, `12345` di `127.0.0.1` belum dipakai (ubah lewat `*_HOST_PORT` di
+  `.env` bila bentrok, [langkah 6](#6-port--konfigurasi)).
+
+## 2. Konfigurasi `.env`
+
+```shell
+cp .env.example .env      # .env TIDAK di-commit
+```
+
+Isi minimal (lihat [`.env.example`](../.env.example)):
+
+```dotenv
+COMPOSE_PROJECT_NAME=sesi12                 # Alloy hanya membaca log container project "sesi12"
+COMPOSE_PROFILES=local-db,observability     # observability = Prometheus, Grafana, Loki, Tempo, Alloy
+DB_PASS=ganti-dengan-password-kuat
+GRAFANA_ADMIN_PASSWORD=ganti-dengan-password-kuat
+
+# Tracing -> Tempo lewat Alloy
+TRACING_SAMPLING=1.0                        # lokal: semua request ditrace
+OTLP_TRACING_ENABLED=true
+OTLP_TRACING_ENDPOINT=http://alloy:4318/v1/traces
+```
+
+> Sudah punya `.env` lama? Tambahkan tiga variable tracing di atas. Tanpa itu aplikasi **tidak mengirim span**
+> (default `OTLP_TRACING_ENABLED=false`); log tetap masuk Loki.
+
+## 3. Jalankan
+
+```shell
+docker compose up -d --build
+docker compose ps
+```
+
+Semua service harus `Up`; `db`, `api`, `gateway` harus `(healthy)`. Kira-kira 30 detik setelah start, Loki baru
+*ready* (sebelumnya `/ready` menjawab `Ingester not ready`, itu normal).
+
+> **Stack sudah jalan sebelumnya** (mis. hanya Prometheus & Grafana)? Container Grafana yang sudah ada **tidak**
+> dibuat ulang, jadi datasource Loki/Tempo baru belum terbaca → `docker compose restart grafana`.
+
+## 4. Verifikasi
+
+```shell
+curl -s localhost:3100/ready                                   # ready
+curl -s localhost:3200/ready                                   # ready
+curl -s -o /dev/null -w '%{http_code}\n' localhost:12345/-/ready   # 200
+docker compose exec api printenv OTLP_TRACING_ENABLED          # true
+```
+
+Satu request end-to-end, lalu cari log & trace-nya:
+
+```shell
+CID=cek-$(date +%s)
+curl -s -o /dev/null -H "X-Correlation-Id: $CID" "localhost:8080/api/books?name=naru"
+sleep 15
+
+# log gateway + api untuk request ini (Loki)
+curl -sG localhost:3100/loki/api/v1/query_range --data-urlencode "query={env=\"local\"} | correlationId=\"$CID\"" \
+  | jq -r '.data.result[].stream.service'                      # api, gateway
+
+# traceId dari log api -> trace di Tempo
+TID=$(docker compose logs --no-log-prefix api | grep "\"correlationId\":\"$CID\"" | tail -1 | jq -r .traceId)
+curl -s localhost:3200/api/v2/traces/$TID | jq -r '.trace.resourceSpans[].scopeSpans[].spans[].name'   # http get /api/books
+```
+
+Datasource Grafana (ganti `<password>` dengan `GRAFANA_ADMIN_PASSWORD`):
+
+```shell
+for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/api/datasources/uid/$u/health; echo; done
+# {"status":"OK",...} x3
+```
+
+## 5. Memakai Grafana
+
+Buka http://localhost:3000, login `admin` / `GRAFANA_ADMIN_PASSWORD`.
+
+| Kebutuhan | Di Grafana |
+|---|---|
+| Dashboard aplikasi | *Dashboards → Sesi 12 → Book Service - Sesi 12* |
+| Log aplikasi | *Explore* → **Loki** → `{service="api"}` |
+| Error & warning | *Explore* → **Loki** → `{env="local", level=~"ERROR\|WARN"}` |
+| Satu request (gateway + api) | *Explore* → **Loki** → `{env="local"} \| correlationId="<id>"` |
+| Request 4xx/5xx di gateway | *Explore* → **Loki** → `{service="gateway"} \| json \| status >= 400` |
+| Trace | *Explore* → **Tempo** → *Search*, atau TraceQL `{ resource.service.name = "book-service" }` |
+| Trace untuk `correlationId` | TraceQL `{ span.correlation.id = "<id>" }` |
+| Log → trace | baris log Loki → field `traceId` → **Lihat trace di Tempo** |
+| Trace → log | span di Tempo → **Logs for this span** |
+
+Catatan:
+
+* Label log: `env="local"` (dev server: `env="dev"`), `service` (`api`/`gateway`), `container`, `level`.
+  `correlationId`, `traceId`, `spanId` disimpan sebagai *structured metadata* (filter dengan `| nama="nilai"`).
+* Trace baru bisa dicari (*Search*/TraceQL) setelah ± 30–60 detik; buka per `traceId` bisa seketika.
+* Alloy hanya membaca log container `api` & `gateway` project `sesi12` (bukan db/prometheus/grafana/loki/tempo).
+
+## 6. Port & konfigurasi
+
+| Variable `.env` | Default | Service |
+|---|---|---|
+| `PROMETHEUS_HOST_PORT` | `9090` | Prometheus |
+| `GRAFANA_HOST_PORT` | `3000` | Grafana |
+| `LOKI_HOST_PORT` | `3100` | Loki API |
+| `TEMPO_HOST_PORT` | `3200` | Tempo API |
+| `ALLOY_HOST_PORT` | `12345` | UI Alloy |
+
+| File | Isi |
+|---|---|
+| [`docker-compose.yml`](../docker-compose.yml) | service `prometheus`, `grafana`, `loki`, `tempo`, `alloy` (profile `observability`) |
+| [`observability/loki/loki-compose.yaml`](../observability/loki/loki-compose.yaml) | Loki single binary, filesystem `/loki`, retensi 3 hari, structured metadata |
+| [`observability/tempo/tempo-compose.yaml`](../observability/tempo/tempo-compose.yaml) | Tempo monolithic, OTLP gRPC `:4317`, storage `/var/tempo`, retensi 3 hari |
+| [`observability/alloy/config-compose.alloy`](../observability/alloy/config-compose.alloy) | log container → Loki (label & structured metadata), OTLP `alloy:4318` → Tempo |
+| [`observability/grafana/provisioning/datasources/`](../observability/grafana/provisioning/datasources) | datasource Prometheus, Loki (link `correlationId`/`traceId`), Tempo (trace → log) |
+| [`observability/prometheus/prometheus.yml`](../observability/prometheus/prometheus.yml) | scrape `api:8080/actuator/prometheus` + alert rules |
+
+Data tersimpan di volume `prometheus-data`, `grafana-data`, `loki-data`, `tempo-data`, `alloy-data`.
+
+> Alloy berjalan sebagai **root** dan me-mount `/var/run/docker.sock` (read-only) untuk membaca log container. Akses
+> ke Docker socket setara root di host. Ini wajar untuk **laptop**; di server, Alloy diinstal native dengan user `alloy`
+> di grup `docker` ([observability-dev langkah 6](observability-dev-server.md#6-loki--alloy-log-container)).
+
+## 7. Perbedaan dengan dev server
+
+| | Docker Compose (laptop) | Dev server |
+|---|---|---|
+| Instalasi | container, profile `observability` | paket apt native (systemd), [`observability-dev-server.md`](observability-dev-server.md) |
+| Label `env` | `local` | `dev` |
+| Endpoint span aplikasi | `http://alloy:4318/v1/traces` | `http://host.docker.internal:4318/v1/traces` (Alloy di IP `docker0`) |
+| Retensi Loki/Tempo | 3 hari | 15 hari |
+| Akses Grafana | http://localhost:3000 | SSH tunnel → http://localhost:13000 ([README](../README.md#akses-grafana-dev-server)) |
+| Config | `*-compose.*`, `grafana/provisioning/` | `*-dev-server.*`, `grafana/dev-server/` |
+
+## 8. Masalah umum
+
+| Gejala | Penyebab & perbaikan |
+|---|---|
+| Datasource Loki/Tempo tidak ada di Grafana | Container Grafana lama tidak dibuat ulang → `docker compose restart grafana` |
+| Log tidak muncul di Loki | `COMPOSE_PROJECT_NAME` bukan `sesi12` (filter Alloy); Loki belum *ready* (tunggu ± 30 detik); cek UI Alloy http://localhost:12345 & `docker compose logs alloy` |
+| Trace tidak muncul di Tempo | `docker compose exec api printenv OTLP_TRACING_ENABLED` harus `true` (tambahkan ke `.env`, lalu `docker compose up -d api`); `curl -s localhost:12345/metrics \| grep otelcol_exporter_send_failed_spans` |
+| Log `api` berisi `Failed to export spans` | Profile `observability` tidak jalan (Alloy tidak ada) tapi `OTLP_TRACING_ENABLED=true` → jalankan profile atau set `false` |
+| Port sudah dipakai | ubah `*_HOST_PORT` di `.env` ([langkah 6](#6-port--konfigurasi)) |
+| Masalah aplikasi lain | [runbook troubleshooting](troubleshooting.md) |
+
+## 9. Stop & hapus
+
+```shell
+docker compose stop                          # hentikan, data tetap
+docker compose down                          # hapus container, volume (data) tetap
+docker compose down -v                       # hapus container + SEMUA volume (termasuk data PostgreSQL!)
+docker volume rm sesi12_loki-data sesi12_tempo-data sesi12_alloy-data   # hapus data log & trace saja
+```

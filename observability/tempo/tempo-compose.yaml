@@ -1,0 +1,40 @@
+# =====================================================================
+# Tempo untuk Docker Compose LOKAL (profile "observability").
+# Dev server memakai tempo-dev-server.yaml (native, listen 127.0.0.1).
+# Alloy mengirim span ke tempo:4317 (OTLP gRPC, hanya di network Compose).
+# Grafana membaca lewat tempo:3200; di host hanya di-publish ke 127.0.0.1:3200.
+# =====================================================================
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+# Tempo 3.x: retensi di backend_scheduler/backend_worker (blok "compactor" sudah tidak ada)
+backend_scheduler:
+  provider:
+    compaction:
+      compaction:
+        block_retention: 72h          # lokal cukup 3 hari
+
+backend_worker:
+  compaction:
+    block_retention: 72h
+
+usage_report:
+  reporting_enabled: false

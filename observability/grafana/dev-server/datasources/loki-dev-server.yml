@@ -1,5 +1,6 @@
 # =====================================================================
 # Datasource Loki untuk Grafana NATIVE di dev server.
+# (Folder dev-server/ TIDAK di-mount ke Grafana Compose lokal; datasource lokal ada di provisioning/datasources/)
 # Menyalin ke: /etc/grafana/provisioning/datasources/loki.yml  (docs/observability-dev-server.md langkah 6 & 7)
 # =====================================================================
 apiVersion: 1
@@ -15,7 +16,7 @@ datasources:
       derivedFields:
         - name: correlationId
           matcherType: regex
-          matcherRegex: '"correlationId":"([0-9a-zA-Z-]+)"'
+          matcherRegex: '"correlationId":"([0-9a-zA-Z._-]+)"'
           datasourceUid: loki
           url: '{env="dev"} | correlationId="${__value.raw}"'
           urlDisplayLabel: Semua log request ini

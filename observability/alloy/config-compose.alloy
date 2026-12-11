@@ -1,0 +1,111 @@
+// =====================================================================
+// Grafana Alloy untuk Docker Compose LOKAL (profile "observability").
+// Dev server memakai config-dev-server.alloy (native).
+//
+// 1. LOG   : log container api & gateway (project Compose "sesi12") lewat Docker socket -> Loki (loki:3100)
+//            Label: env="local", service, container, level.
+//            correlationId, traceId, spanId -> structured metadata.
+// 2. TRACE : receiver OTLP HTTP alloy:4318 (network Compose) <- book-service -> Tempo (tempo:4317)
+// =====================================================================
+
+discovery.docker "sesi12" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=sesi12"]
+  }
+}
+
+discovery.relabel "sesi12" {
+  targets = []
+
+  // hanya aplikasi & gateway (bukan db, prometheus, grafana, loki, tempo, alloy)
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "api|gateway"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "sesi12" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.sesi12.targets
+  relabel_rules = discovery.relabel.sesi12.rules
+  forward_to    = [loki.process.sesi12.receiver]
+}
+
+loki.process "sesi12" {
+  stage.static_labels {
+    values = { env = "local" }
+  }
+
+  stage.json {
+    expressions = {
+      level         = "log.level || level",
+      correlationId = "correlationId",
+      traceId       = "traceId",
+      spanId        = "spanId",
+    }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  stage.structured_metadata {
+    values = {
+      correlationId = "",
+      traceId       = "",
+      spanId        = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ---------------------------------------------------------------------
+// TRACE: book-service (OTLP HTTP) -> Tempo
+// ---------------------------------------------------------------------
+otelcol.receiver.otlp "app" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.batch.app.input]
+  }
+}
+
+otelcol.processor.batch "app" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+
+    tls {
+      insecure = true
+    }
+  }
+}

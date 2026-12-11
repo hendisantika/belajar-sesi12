@@ -1,5 +1,6 @@
 # =====================================================================
 # Datasource Tempo untuk Grafana NATIVE di dev server.
+# (Folder dev-server/ TIDAK di-mount ke Grafana Compose lokal; datasource lokal ada di provisioning/datasources/)
 # Menyalin ke: /etc/grafana/provisioning/datasources/tempo.yml  (docs/observability-dev-server.md langkah 7)
 # Trace -> log: tombol "Logs for this span" membuka log Loki dengan traceId yang sama.
 # =====================================================================

@@ -10,6 +10,7 @@ Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, kon
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus, Grafana, Loki & Tempo native, akses via SSH tunnel —
 [cara akses Grafana dev](#akses-grafana-dev-server)) — alert/metrics → bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Grafana stack lokal (Docker Compose): [`observability-docker-compose.md`](observability-docker-compose.md) (masalah umum: [langkah 8](observability-docker-compose.md#8-masalah-umum)).
 Actuator dev server **terbuka lengkap** lewat gateway (`GATEWAY_ACTUATOR=full`, kecuali `heapdump`): `http://<DEV_HOST>:8080/actuator/**`
 tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev). Production: default hanya `GET /actuator/health`.
 

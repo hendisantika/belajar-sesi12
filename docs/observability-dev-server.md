@@ -11,7 +11,7 @@ Terkait di README:
   — dev server `full` (semua endpoint lewat `:8080`), production default `health` saja ([langkah 3.1](#31-actuator-lengkap-lewat-gateway-dev)).
 * [CI/CD (GitHub Actions)](../README.md#cicd-github-actions): kenapa deploy dev hanya `api` + `gateway`, dan profile `observability` untuk lokal/CI.
 * [Arsitektur](../README.md#arsitektur): diagram lokal (Prometheus/Grafana sebagai container) vs dev server (native + SSH tunnel).
-* [Menjalankan](../README.md#menjalankan): Prometheus & Grafana yang sama via Compose di laptop — cara cepat mencoba dashboard
+* [`observability-docker-compose.md`](observability-docker-compose.md): Grafana stack yang sama (Prometheus, Grafana, Loki, Tempo, Alloy) via Docker Compose di laptop — cara cepat mencoba dashboard, log, trace
   & alert sebelum install di dev server.
 * [Docker image](../README.md#docker-image): flag JVM (`MaxRAMPercentage`, `UseG1GC`) yang terlihat di panel heap/GC Grafana.
 * [Evidence](../README.md#evidence-deliverable): contoh output health, metrics & log ([`health-log-evidence.md`](evidence/health-log-evidence.md)).
@@ -390,7 +390,7 @@ sudo apt-get install -y loki alloy
 scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy \
   observability/loki/loki-dev-server.yaml \
   observability/alloy/config-dev-server.alloy \
-  observability/grafana/provisioning/datasources/loki-dev-server.yml \
+  observability/grafana/dev-server/datasources/loki-dev-server.yml \
   observability/prometheus/prometheus-dev-server.yml \
   <DEV_USERNAME>@<DEV_HOST>:/tmp/
 ```
@@ -428,7 +428,7 @@ sudo systemctl restart grafana-server
 |---|---|---|
 | [`observability/loki/loki-dev-server.yaml`](../observability/loki/loki-dev-server.yaml) | `/etc/loki/config.yml` | listen `127.0.0.1:3100`/`9096`, TSDB v13, retensi 15 hari, structured metadata |
 | [`observability/alloy/config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) | `/etc/alloy/config.alloy` | container `sesi12` → label `env`, `service`, `container`, `level`; `correlationId` sebagai structured metadata |
-| [`observability/grafana/provisioning/datasources/loki-dev-server.yml`](../observability/grafana/provisioning/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | datasource `Loki` + link *Semua log request ini* dari `correlationId` |
+| [`observability/grafana/dev-server/datasources/loki-dev-server.yml`](../observability/grafana/dev-server/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | datasource `Loki` + link *Semua log request ini* dari `correlationId` |
 
 ### 6.3 Verifikasi
 
@@ -490,7 +490,7 @@ sudo apt-get install -y tempo
 > `9095`) dan menyimpan data di `/var/tempo`. Pasang config repo segera.
 
 *(laptop)* kirim file: `scp -P <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy observability/tempo/tempo-dev-server.yaml
-observability/alloy/config-dev-server.alloy observability/grafana/provisioning/datasources/*-dev-server.yml
+observability/alloy/config-dev-server.alloy observability/grafana/dev-server/datasources/*-dev-server.yml
 observability/prometheus/prometheus-dev-server.yml <DEV_USERNAME>@<DEV_HOST>:/tmp/`
 
 Di server:
@@ -519,8 +519,8 @@ sudo systemctl restart grafana-server
 |---|---|---|
 | [`observability/tempo/tempo-dev-server.yaml`](../observability/tempo/tempo-dev-server.yaml) | `/etc/tempo/config.yml` | `127.0.0.1:3200` (HTTP), `:4317` (OTLP gRPC), `:9097` (gRPC internal); semua path di `/var/lib/tempo`; retensi 360 jam (Tempo 3: di `backend_scheduler`/`backend_worker`) |
 | [`observability/alloy/config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) | `/etc/alloy/config.alloy` | + `otelcol.receiver.otlp` (`172.17.0.1:4318`) → batch → Tempo; `traceId`/`spanId` log → structured metadata Loki |
-| [`.../datasources/tempo-dev-server.yml`](../observability/grafana/provisioning/datasources/tempo-dev-server.yml) | `/etc/grafana/provisioning/datasources/tempo.yml` | datasource `Tempo` (uid `tempo`), trace → log Loki |
-| [`.../datasources/loki-dev-server.yml`](../observability/grafana/provisioning/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | + derived field `traceId` → Tempo |
+| [`.../datasources/tempo-dev-server.yml`](../observability/grafana/dev-server/datasources/tempo-dev-server.yml) | `/etc/grafana/provisioning/datasources/tempo.yml` | datasource `Tempo` (uid `tempo`), trace → log Loki |
+| [`.../datasources/loki-dev-server.yml`](../observability/grafana/dev-server/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | + derived field `traceId` → Tempo |
 
 ### 7.2 Aplikasi: aktifkan export span (variable environment `development`)
 

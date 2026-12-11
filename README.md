@@ -19,7 +19,7 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
 | CI/CD: compile, test, vulnerability scan, image build, deploy | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`deploy/deploy.sh`](deploy/deploy.sh), [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md) (setup dev server) |
 | Actuator health/probes, Prometheus metrics, tracing, log JSON | [`application.yml`](src/main/resources/application.yml), [`application-docker.yml`](src/main/resources/application-docker.yml) |
 | correlationId lintas layanan | [`CorrelationIdFilter`](src/main/java/id/autochem/sesi12/config/CorrelationIdFilter.java) + nginx `X-Correlation-Id` |
-| Micrometer → Prometheus → Grafana + alert | [`observability/`](observability) (lokal/CI via Compose), [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (install manual di dev server) |
+| Micrometer → Prometheus → Grafana + alert, log (Loki) & trace (Tempo) | [`observability/`](observability), [`docs/observability-docker-compose.md`](docs/observability-docker-compose.md) (Grafana stack via Docker Compose di laptop), [`docs/observability-dev-server.md`](docs/observability-dev-server.md) (install manual di dev server) |
 | Troubleshooting container unhealthy & pipeline gagal | [`docs/troubleshooting.md`](docs/troubleshooting.md): [diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat), [perintah container](docs/troubleshooting.md#2-perintah-diagnosa-container), [diagnosa JVM](docs/troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa), [kasus pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
 | **Deliverable: health/log evidence** | [`docs/evidence/`](docs/evidence) |
 
@@ -106,7 +106,7 @@ Test gagal karena Docker tidak jalan / Testcontainers tidak menemukan Docker →
 
 ```shell
 cp .env.example .env     # isi DB_PASS & GRAFANA_ADMIN_PASSWORD (.env TIDAK di-commit)
-                         # COMPOSE_PROFILES=local-db,observability -> PostgreSQL + Prometheus/Grafana ikut jalan
+                         # COMPOSE_PROFILES=local-db,observability -> PostgreSQL + Grafana stack ikut jalan
 docker compose up -d --build
 docker compose ps        # tunggu db, api, gateway -> (healthy)
 ```
@@ -118,9 +118,14 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 | Actuator (langsung ke service, localhost saja) | http://localhost:8081/actuator/health |
 | Actuator lengkap di **dev server** (`GATEWAY_ACTUATOR=full`) | http://<dev-host>:8080/actuator ([contoh](docs/observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)) |
 | Prometheus | http://localhost:9090 |
-| Grafana (dashboard *Sesi 12 → Book Service*) | http://localhost:3000 |
+| Grafana (dashboard *Sesi 12 → Book Service*, *Explore* Loki & Tempo) | http://localhost:3000 |
+| Loki API / Tempo API / UI Alloy | http://localhost:3100 · http://localhost:3200 · http://localhost:12345 |
 
-Prometheus & Grafana di atas hanya untuk lokal (profile `observability`). Di dev server keduanya di-install
+**Grafana stack** (Prometheus, Grafana, Loki, Tempo, Alloy) ikut jalan lewat profile `observability`: log container
+`api` & `gateway` → Loki, span aplikasi → Tempo, lompat log ↔ trace di Grafana. Panduan lengkap (konfigurasi `.env`
+tracing, verifikasi, query, masalah umum): [`docs/observability-docker-compose.md`](docs/observability-docker-compose.md).
+
+Grafana stack di atas hanya untuk lokal (profile `observability`). Di dev server semuanya di-install
 manual dan diakses lewat SSH tunnel → [Akses Grafana dev server](#akses-grafana-dev-server) (port lokal `13000`/`19090` agar tidak bentrok dengan `3000`/`9090` di atas).
 
 Port bentrok (mis. PostgreSQL lokal sudah memakai 5432)? Ubah `*_HOST_PORT` di `.env`.
