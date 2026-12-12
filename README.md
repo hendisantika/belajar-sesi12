@@ -425,6 +425,14 @@ Di Grafana (http://localhost:3000, login `admin`): *Explore* → **Loki** `{serv
 **Logs for this span**. Label `env="local"` (dev server: `env="dev"`). Masalah umum (datasource tidak muncul, log/trace
 kosong, `Failed to export spans`): [panduan langkah 8](docs/observability-docker-compose.md#8-masalah-umum).
 
+> **Link log ↔ trace & escape `$${...}`.** Provisioning Grafana mengganti `${...}` di file datasource dengan environment
+> variable, sehingga `${__value.raw}` / `${__trace.traceId}` menjadi kosong dan link di atas membuka query kosong
+> (`traceId=""`) walau health datasource OK. File datasource di repo
+> ([lokal](observability/grafana/provisioning/datasources), [dev server](observability/grafana/dev-server/datasources))
+> karena itu menulis `$${__value.raw}` & `$${__trace.traceId}`. Grafana lama yang masih memuat versi tanpa escape →
+> `docker compose restart grafana`; dev server → [observability-dev 7.4](docs/observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana).
+> Bukti nilai tersimpan: [evidence Grafana stack](docs/evidence/grafana-stack-evidence.md) (bagian 6).
+
 ### Akses Grafana dev server
 
 Grafana, Prometheus, Loki & Tempo di dev server **hanya listen di `127.0.0.1`** (tidak dibuka ke internet) → akses
@@ -458,7 +466,9 @@ ssh -p <DEV_PORT> -i ~/.ssh/belajar-sesi12-deploy -N -L 13000:127.0.0.1:3000 -L 
 | Trace → log | span di Tempo → **Logs for this span** |
 
 Halaman tidak terbuka / login ditolak → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
-(baris *Grafana dev tidak bisa dibuka*).
+(baris *Grafana dev tidak bisa dibuka*). Link log → trace / trace → log membuka query kosong (`traceId=""`) → perbaikan
+escape `$${...}` di datasource ([observability-dev 7.4](docs/observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana);
+sudah diterapkan di dev 12/12/2026).
 
 Dev server: Prometheus, Grafana, Loki, Tempo & Alloy di-install manual (native, localhost-only, akses via SSH tunnel) →
 [`docs/observability-dev-server.md`](docs/observability-dev-server.md):
@@ -473,7 +483,7 @@ Dev server: Prometheus, Grafana, Loki, Tempo & Alloy di-install manual (native, 
 | [4. Bersihkan sisa container](docs/observability-dev-server.md#4-bersihkan-sisa-container-observability-dari-deploy-lama) | hapus container/volume Prometheus/Grafana dari deploy lama |
 | [5. Rollback / uninstall](docs/observability-dev-server.md#5-rollback--uninstall) | hentikan & hapus service |
 | [6. Loki & Alloy](docs/observability-dev-server.md#6-loki--alloy-log-container) | log container `api` & `gateway` → Loki (retensi 15 hari), datasource Loki + link `correlationId`, contoh LogQL |
-| [7. Tempo & korelasi log ↔ trace](docs/observability-dev-server.md#7-tempo-tracing--korelasi-log--trace) | span OTLP → Alloy → Tempo (retensi 15 hari), datasource Tempo, link `traceId` Loki ↔ Tempo, TraceQL `correlation.id` |
+| [7. Tempo & korelasi log ↔ trace](docs/observability-dev-server.md#7-tempo-tracing--korelasi-log--trace) | span OTLP → Alloy → Tempo (retensi 15 hari), datasource Tempo, link `traceId` Loki ↔ Tempo, TraceQL `correlation.id`; [7.4](docs/observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana): escape `$${...}` agar link tidak kosong |
 
 Verifikasi: [Prometheus (1.4)](docs/observability-dev-server.md#14-verifikasi) (target `book-service` **up**, 4 alert rules) &
 [Grafana (2.5)](docs/observability-dev-server.md#25-verifikasi). Bermasalah → [runbook: tabel diagnosa cepat](docs/troubleshooting.md#1-tabel-diagnosa-cepat)
