@@ -3,6 +3,13 @@
 Deploy CI ke dev server **hanya** menjalankan aplikasi (`api` + `gateway`). Observability stack
 di-install sekali secara manual sebagai service native (systemd), terpisah dari siklus deploy aplikasi.
 
+> **Native (dokumen ini) vs Docker Compose.** Grafana stack yang sama (Prometheus, Grafana, Loki, Tempo, Alloy) juga
+> bisa dijalankan di **laptop** lewat profile Compose `observability` → [`observability-docker-compose.md`](observability-docker-compose.md). Coba dulu di sana
+> (satu perintah `docker compose up`), lalu pasang versi native ini di dev server. **Jangan** aktifkan profile
+> `observability` di dev server: port-nya bentrok dengan service native dan deploy akan rollback
+> ([deploy-dev-server.md langkah 7.2](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server)).
+> Pemetaan file & perbedaannya: [langkah 8](#8-padanan-dengan-grafana-stack-docker-compose).
+
 Terkait di README:
 
 * [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log) & daftar alert rules.
@@ -249,9 +256,9 @@ ada spasi setelah `\` → ssh membacanya sebagai host: `hostname contains invali
 
 User, host & port SSH sama dengan yang dipakai pipeline deploy ([deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)).
 
-> **Kenapa port lokal 13000/19090, bukan 3000/9090?** Stack Compose di laptop (profile `observability`,
-> [README → Menjalankan](../README.md#menjalankan)) sudah memakai `127.0.0.1:3000` (Grafana lokal) & `:9090`
-> (Prometheus lokal). Dengan `-L 3000:...` tunnel gagal (*Address already in use*) atau yang terbuka justru
+> **Kenapa port lokal 13000/19090, bukan 3000/9090?** Grafana stack Compose di laptop (profile `observability`,
+> [`observability-docker-compose.md`](observability-docker-compose.md)) sudah memakai `127.0.0.1:3000` (Grafana lokal) & `:9090`
+> (Prometheus lokal), juga `3100`/`3200`/`12345` (Loki/Tempo/Alloy lokal). Dengan `-L 3000:...` tunnel gagal (*Address already in use*) atau yang terbuka justru
 > Grafana **lokal**, bukan dev. Bila stack lokal tidak jalan, `-L 3000:127.0.0.1:3000` juga boleh.
 
 Buka di browser:
@@ -373,6 +380,9 @@ Grafana (*Explore*). Keduanya service native dari repo apt Grafana yang sama den
                                    Loki 127.0.0.1:3100 (filesystem /var/lib/loki, retensi 15 hari) ◄── Grafana
 ```
 
+> Padanan di laptop: service `loki` & `alloy` di Docker Compose ([`observability-docker-compose.md`](observability-docker-compose.md)), config
+> `loki-compose.yaml` & `config-compose.alloy`. Bedanya di sini: native, listen `127.0.0.1`, label `env="dev"`, retensi 15 hari.
+
 ### 6.1 Install
 
 ```bash
@@ -480,6 +490,9 @@ Catatan:
 | Trace (Tempo) | Log (Loki) | span → tombol **Logs for this span** → `{env="dev"} \| traceId="..."` |
 | `correlationId` (gateway/klien) | Trace | TraceQL `{ span.correlation.id = "<id>" }` (atribut span dari `CorrelationIdFilter`) |
 
+> Padanan di laptop: service `tempo` & `alloy` di Docker Compose ([`observability-docker-compose.md`](observability-docker-compose.md)), aplikasi mengirim span ke
+> `http://alloy:4318/v1/traces`. Di dev server Alloy native listen di IP `docker0` → endpoint `http://host.docker.internal:4318/v1/traces`.
+
 ### 7.1 Install & konfigurasi
 
 ```bash
@@ -561,4 +574,29 @@ Catatan:
 * Trace berisi span HTTP server (`http get /api/books`, status, durasi, `correlation.id`). Query JDBC belum di-instrument.
 * Gateway nginx tidak membuat span; `X-Correlation-Id` dari gateway menghubungkan access log gateway dengan trace.
 * Trace tidak muncul → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Trace tidak muncul di Tempo*).
+
+## 8. Padanan dengan Grafana stack Docker Compose
+
+Komponen & config di dokumen ini punya pasangan untuk Docker Compose di laptop ([`observability-docker-compose.md`](observability-docker-compose.md)):
+
+| Komponen | Dev server (native, dokumen ini) | Laptop (Docker Compose) |
+|---|---|---|
+| Prometheus | [`prometheus-dev-server.yml`](../observability/prometheus/prometheus-dev-server.yml) → `/etc/prometheus/prometheus.yml` | [`prometheus.yml`](../observability/prometheus/prometheus.yml) (service `prometheus`) |
+| Loki | [`loki-dev-server.yaml`](../observability/loki/loki-dev-server.yaml) → `/etc/loki/config.yml` | [`loki-compose.yaml`](../observability/loki/loki-compose.yaml) (service `loki`) |
+| Tempo | [`tempo-dev-server.yaml`](../observability/tempo/tempo-dev-server.yaml) → `/etc/tempo/config.yml` | [`tempo-compose.yaml`](../observability/tempo/tempo-compose.yaml) (service `tempo`) |
+| Alloy | [`config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) → `/etc/alloy/config.alloy` | [`config-compose.alloy`](../observability/alloy/config-compose.alloy) (service `alloy`) |
+| Datasource Grafana | [`grafana/dev-server/datasources/`](../observability/grafana/dev-server/datasources) → `/etc/grafana/provisioning/datasources/` | [`grafana/provisioning/datasources/`](../observability/grafana/provisioning/datasources) (di-mount ke service `grafana`) |
+| Dashboard | [`book-service.json`](../observability/grafana/dashboards/book-service.json) (sama) | [`book-service.json`](../observability/grafana/dashboards/book-service.json) (sama) |
+
+| | Dev server | Laptop |
+|---|---|---|
+| Listen | `127.0.0.1` (receiver OTLP Alloy: `172.17.0.1:4318`) | dalam network Compose; di host di-publish ke `127.0.0.1` |
+| Endpoint span aplikasi | `http://host.docker.internal:4318/v1/traces` | `http://alloy:4318/v1/traces` |
+| Label log `env` | `dev` | `local` |
+| Retensi Loki/Tempo | 15 hari | 3 hari |
+| Akses Grafana | SSH tunnel → http://localhost:13000 | http://localhost:3000 |
+| User Alloy | `alloy` (grup `docker`) | root di container (mount `docker.sock` read-only) |
+
+Ubah salah satu config? Ubah pasangannya juga bila perubahan berlaku untuk keduanya (mis. label atau stage
+`loki.process` di Alloy), agar query di laptop & dev server tetap sama (selain label `env`).
 
