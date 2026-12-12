@@ -300,7 +300,25 @@ push/PR ─► build-test ──────────────► image �
   * Tanpa variable/secret di atas, langkah ini dilewati dengan *warning*.
 * Deploy opsional — atur di *Settings → Secrets and variables → Actions*:
   * Variable `DEPLOY_ENABLED=true`, opsional `DEPLOY_DIR` (default `/opt/book-service`) dan `DEPLOY_PORT` (port SSH, default `22`)
-  * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -p <port> <host>`)
+  * Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (repo secret)
+  * `DEPLOY_KNOWN_HOSTS` = **public host key server** dalam format baris `~/.ssh/known_hosts`. Workflow menulisnya ke
+    `~/.ssh/known_hosts` runner; dengan `BatchMode yes`, `ssh`/`scp` hanya mau konek bila host key server cocok (cegah MITM).
+    * Port non-22 → host ditulis `[<host>]:<port>`, mis. `[203.0.113.10]:2222 ssh-ed25519 AAAA...`; port 22 → `<host>` saja.
+      Isi umumnya 3 baris (ed25519, ecdsa, rsa); satu baris yang cocok sudah cukup.
+    * Isi / perbarui (mis. setelah server di-reinstall), langsung di-pipe tanpa ditulis ke disk:
+
+      ```bash
+      ssh-keyscan -p <DEPLOY_PORT> <DEPLOY_HOST> 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS
+      ```
+    * **Verifikasi fingerprint dulu** — `ssh-keyscan` menerima key apa pun yang dikirim server saat itu:
+
+      ```bash
+      ssh-keyscan -p <DEPLOY_PORT> <DEPLOY_HOST> 2>/dev/null | ssh-keygen -lf -   # dari laptop / runner
+      sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub                       # di server (via konsol/SSH tepercaya)
+      ```
+      Fingerprint `SHA256:...` harus sama. Bila server sudah ada di `~/.ssh/known_hosts` laptop: `ssh-keygen -F '[<host>]:<port>' -l`.
+    * Salah / kosong → langkah *Copy compose & config ke server* gagal `Host key verification failed`; host key berubah
+      tanpa alasan jelas → jangan langsung di-scan ulang, cek dulu ke admin server.
   * Job deploy memakai GitHub environment **`development`** (dev server). Untuk server produksi, buat environment `production` terpisah dengan *required reviewers*.
   * Di server cukup Docker + Compose. **Tidak ada `.env` di server** ([deploy-dev langkah 4](docs/deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)): `DB_PASS` & `GRAFANA_ADMIN_PASSWORD`
     (Secrets) serta `DB_URL`, `DB_USER`, `DB_NAME`, `COMPOSE_PROFILES` (Variables) disimpan di environment
