@@ -34,7 +34,8 @@ Terkait di README:
 * [Akses Grafana dev server](../README.md#akses-grafana-dev-server): versi dev server (native, SSH tunnel).
 * [CI/CD](../README.md#cicd-github-actions): smoke test CI mematikan export span (profile `observability` tidak dijalankan di CI).
 
-Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) ([`troubleshooting.md`](troubleshooting.md)).
+Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) (instalasi native) ·
+deploy aplikasi ke dev server [`deploy-dev-server.md`](deploy-dev-server.md) ([7.2 Compose vs native](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server)) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) ([`troubleshooting.md`](troubleshooting.md)).
 
 ## 1. Prasyarat
 
@@ -166,14 +167,21 @@ Data tersimpan di volume `prometheus-data`, `grafana-data`, `loki-data`, `tempo-
 
 ## 7. Perbedaan dengan dev server
 
+Alur yang disarankan: coba di laptop dengan dokumen ini → deploy aplikasi ke dev server ([`deploy-dev-server.md`](deploy-dev-server.md)) → pasang
+Grafana stack native di dev server ([`observability-dev-server.md`](observability-dev-server.md)).
+
 | | Docker Compose (laptop) | Dev server |
 |---|---|---|
 | Instalasi | container, profile `observability` | paket apt native (systemd), [`observability-dev-server.md`](observability-dev-server.md) |
 | Label `env` | `local` | `dev` |
-| Endpoint span aplikasi | `http://alloy:4318/v1/traces` | `http://host.docker.internal:4318/v1/traces` (Alloy di IP `docker0`) |
+| Endpoint span aplikasi | `http://alloy:4318/v1/traces` (`.env`) | `http://host.docker.internal:4318/v1/traces` (Alloy di IP `docker0`), variable environment `development` ([deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) |
 | Retensi Loki/Tempo | 3 hari | 15 hari |
-| Akses Grafana | http://localhost:3000 | SSH tunnel → http://localhost:13000 ([README](../README.md#akses-grafana-dev-server)) |
+| Akses Grafana | http://localhost:3000 | SSH tunnel → http://localhost:13000 ([README](../README.md#akses-grafana-dev-server), [deploy-dev 7.1](deploy-dev-server.md#71-akses-grafana-dev)) |
 | Config | `*-compose.*`, `grafana/provisioning/` | `*-dev-server.*`, `grafana/dev-server/` |
+
+> **Jangan** aktifkan profile `observability` di dev server (`COMPOSE_PROFILES` environment `development` tetap
+> kosong): port bentrok dengan service native → `docker compose up --wait` gagal & `deploy.sh` rollback. Penjelasan:
+> [deploy-dev langkah 7.2](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server).
 
 ## 8. Masalah umum
 
