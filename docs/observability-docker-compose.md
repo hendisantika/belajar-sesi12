@@ -34,7 +34,7 @@ Terkait di README:
 * [Akses Grafana dev server](../README.md#akses-grafana-dev-server): versi dev server (native, SSH tunnel).
 * [CI/CD](../README.md#cicd-github-actions): smoke test CI mematikan export span (profile `observability` tidak dijalankan di CI).
 
-Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose).
+Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) ([`troubleshooting.md`](troubleshooting.md)).
 
 ## 1. Prasyarat
 
@@ -75,6 +75,8 @@ docker compose ps
 
 Semua service harus `Up`; `db`, `api`, `gateway` harus `(healthy)`. Kira-kira 30 detik setelah start, Loki baru
 *ready* (sebelumnya `/ready` menjawab `Ingester not ready`, itu normal).
+Container tidak *healthy* / restart terus → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) &
+[perintah diagnosa container](troubleshooting.md#2-perintah-diagnosa-container).
 
 > **Stack sudah jalan sebelumnya** (mis. hanya Prometheus & Grafana)? Container Grafana yang sudah ada **tidak**
 > dibuat ulang, jadi datasource Loki/Tempo baru belum terbaca → `docker compose restart grafana`.
@@ -110,6 +112,9 @@ Datasource Grafana (ganti `<password>` dengan `GRAFANA_ADMIN_PASSWORD`):
 for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/api/datasources/uid/$u/health; echo; done
 # {"status":"OK",...} x3
 ```
+
+Ada yang tidak sesuai? Perintah diagnosa lengkap (status komponen Alloy, metrics kirim log/span):
+[runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose).
 
 ## 5. Memakai Grafana
 
@@ -172,6 +177,9 @@ Data tersimpan di volume `prometheus-data`, `grafana-data`, `loki-data`, `tempo-
 
 ## 8. Masalah umum
 
+Ringkasan; versi lengkap (perintah diagnosa + 10 kasus gejala → cek → penyebab → perbaikan) ada di
+[runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose).
+
 | Gejala | Penyebab & perbaikan |
 |---|---|
 | Datasource Loki/Tempo tidak ada di Grafana | Container Grafana lama tidak dibuat ulang → `docker compose restart grafana` |
@@ -179,7 +187,8 @@ Data tersimpan di volume `prometheus-data`, `grafana-data`, `loki-data`, `tempo-
 | Trace tidak muncul di Tempo | `docker compose exec api printenv OTLP_TRACING_ENABLED` harus `true` (tambahkan ke `.env`, lalu `docker compose up -d api`); `curl -s localhost:12345/metrics \| grep otelcol_exporter_send_failed_spans` |
 | Log `api` berisi `Failed to export spans` | Profile `observability` tidak jalan (Alloy tidak ada) tapi `OTLP_TRACING_ENABLED=true` → jalankan profile atau set `false` |
 | Port sudah dipakai | ubah `*_HOST_PORT` di `.env` ([langkah 6](#6-port--konfigurasi)) |
-| Masalah aplikasi lain | [runbook troubleshooting](troubleshooting.md) |
+| Disk laptop penuh (data log/trace) | [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) (baris *Disk laptop penuh*), atau [langkah 9](#9-stop--hapus) |
+| Masalah aplikasi lain (container *unhealthy*, Flyway, gateway, JVM) | [tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat), [diagnosa JVM](troubleshooting.md#3-diagnosa-jvm-slide-debug--diagnosa) |
 
 ## 9. Stop & hapus
 
