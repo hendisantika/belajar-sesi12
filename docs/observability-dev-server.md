@@ -50,13 +50,30 @@ Semua perintah dijalankan **di dev server** dengan `sudo`, kecuali yang ditandai
 
 Ganti placeholder berikut dengan nilai dev server Anda (sama dengan secret/variable deploy di GitHub):
 
-| Placeholder | Isi | Di GitHub environment `development` |
+| Placeholder | Isi | Di GitHub (level repo) |
 |---|---|---|
 | `<DEV_HOST>` | IP / hostname dev server | secret `DEPLOY_HOST` |
 | `<DEV_PORT>` | port SSH | variable `DEPLOY_PORT` |
 | `<DEV_USERNAME>` | user SSH | secret `DEPLOY_USER` |
+| *(tanpa placeholder)* | host key SSH server (format `known_hosts`) | secret `DEPLOY_KNOWN_HOSTS` — lihat di bawah |
 
 Secret/variable koneksi SSH di atas: [deploy-dev-server.md langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server).
+
+**`DEPLOY_KNOWN_HOSTS`** dipakai job deploy (bukan oleh stack observability), tapi host key-nya sama dengan yang
+dicek laptop saat membuka [SSH tunnel](#3-akses-dari-laptop-ssh-tunnel) / `scp` config di dokumen ini. Port SSH dev bukan 22
+→ entri ditulis `[<DEV_HOST>]:<DEV_PORT> ssh-ed25519 AAAA...`. Isi / perbarui *(laptop)*:
+
+```bash
+ssh-keyscan -p <DEV_PORT> <DEV_HOST> 2>/dev/null | ssh-keygen -lf -   # 1. fingerprint dari jaringan
+ssh-keygen -F '[<DEV_HOST>]:<DEV_PORT>' -l                             # 2. fingerprint di known_hosts laptop (sudah pernah tunnel)
+# di server: sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub   # atau cocokkan langsung di server
+ssh-keyscan -p <DEV_PORT> <DEV_HOST> 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS   # 3. simpan bila SHA256 sama
+```
+
+Laptop memperingatkan `REMOTE HOST IDENTIFICATION HAS CHANGED` saat membuka tunnel → deploy berikutnya juga akan gagal
+`Host key verification failed`: verifikasi dulu ke server, baru perbarui secret **dan** `ssh-keygen -R '[<DEV_HOST>]:<DEV_PORT>'` di laptop.
+Langkah lengkap: [deploy-dev 4.1](deploy-dev-server.md#41-koneksi-ssh-deploy_known_hosts) · diagnosa:
+[runbook bagian 6](troubleshooting.md#6-deploy-gagal-host-key-verification-failed-deploy_known_hosts).
 
 ## 0. Prasyarat
 
