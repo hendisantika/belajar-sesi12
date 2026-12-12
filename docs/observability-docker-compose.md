@@ -115,7 +115,13 @@ for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/ap
 # {"status":"OK",...} x3
 ```
 
-Bandingkan dengan evidence yang di-commit: [telusuri satu request via `correlationId`](evidence/health-log-evidence.md#5-telusuri-satu-request-lintas-layanan-via-correlationid)
+Semua verifikasi di atas sekaligus (hasilnya ditulis ke [`docs/evidence/grafana-stack-evidence.md`](evidence/grafana-stack-evidence.md)):
+
+```shell
+./scripts/collect-grafana-stack-evidence.sh
+```
+
+Bandingkan juga dengan evidence lain yang di-commit: [telusuri satu request via `correlationId`](evidence/health-log-evidence.md#5-telusuri-satu-request-lintas-layanan-via-correlationid)
 (dari `docker compose logs`; dengan stack ini log & trace yang sama bisa dicari di Loki/Tempo) dan
 [metrics Prometheus](evidence/health-log-evidence.md#6-metrics-prometheus).
 
@@ -153,6 +159,7 @@ Latihan dengan evidence ([`docs/evidence/`](evidence)):
 |---|---|
 | [Health, metrics & log](evidence/health-log-evidence.md) (`./scripts/collect-evidence.sh`) | log request di Loki `{env="local"} \| correlationId="<id>"`, lalu klik `traceId` → trace di Tempo; metrics di dashboard *Book Service* |
 | [Kasus DB mati → readiness DOWN](evidence/troubleshooting-db-down.md) (`./scripts/simulate-db-down.sh`) | log di Loki `{service="api", level=~"ERROR\|WARN"}` (`Connection is not available`), panel *HTTP request rate per status* & *HikariCP connections* di dashboard, alert di Prometheus http://localhost:9090/alerts |
+| [Grafana stack](evidence/grafana-stack-evidence.md) (`./scripts/collect-grafana-stack-evidence.sh`) | hasil lengkap langkah 4: komponen Alloy, log 1 request di Loki, trace di Tempo, link log ↔ trace |
 | [Trivy scan](evidence/trivy-scan.md) | (tidak terkait observability; hasil scan image di pipeline CI) |
 
 ## 6. Port & konfigurasi

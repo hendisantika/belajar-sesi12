@@ -493,10 +493,12 @@ container, diagnosa JVM).
 ```shell
 ./scripts/collect-evidence.sh    # -> docs/evidence/health-log-evidence.md
 ./scripts/simulate-db-down.sh    # -> docs/evidence/troubleshooting-db-down.md
+./scripts/collect-grafana-stack-evidence.sh   # -> docs/evidence/grafana-stack-evidence.md (butuh profile observability)
 ```
 
 * [Health, metrics & log evidence](docs/evidence/health-log-evidence.md)
 * [Kasus troubleshooting: DB mati → readiness DOWN](docs/evidence/troubleshooting-db-down.md)
+* [Grafana stack via Docker Compose: log di Loki, trace di Tempo, link log ↔ trace di Grafana](docs/evidence/grafana-stack-evidence.md)
 * [Trivy: tafsir satu finding & perbaikannya](docs/evidence/trivy-scan.md)
 * [Runbook troubleshooting](docs/troubleshooting.md): container unhealthy, pipeline gagal, diagnosa JVM, [pull image lambat](docs/troubleshooting.md#4-kasus-pull-image-lambat-saat-deploy-dev-server)
 
