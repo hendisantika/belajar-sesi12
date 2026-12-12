@@ -426,7 +426,7 @@ sudo cp -p /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.yml.bak-$(d
 sudo install -m 644 /tmp/prometheus-dev-server.yml /etc/prometheus/prometheus.yml
 promtool check config /etc/prometheus/prometheus.yml && sudo systemctl reload prometheus
 
-# Grafana: datasource Loki (uid loki) + derived field correlationId
+# Grafana: datasource Loki (uid loki) + derived field correlationId (file memakai escape $${...}, lihat langkah 7.4)
 sudo install -m 640 -o root -g grafana /tmp/loki-dev-server.yml /etc/grafana/provisioning/datasources/loki.yml
 sudo systemctl restart grafana-server
 ```
@@ -532,8 +532,8 @@ sudo systemctl restart grafana-server
 |---|---|---|
 | [`observability/tempo/tempo-dev-server.yaml`](../observability/tempo/tempo-dev-server.yaml) | `/etc/tempo/config.yml` | `127.0.0.1:3200` (HTTP), `:4317` (OTLP gRPC), `:9097` (gRPC internal); semua path di `/var/lib/tempo`; retensi 360 jam (Tempo 3: di `backend_scheduler`/`backend_worker`) |
 | [`observability/alloy/config-dev-server.alloy`](../observability/alloy/config-dev-server.alloy) | `/etc/alloy/config.alloy` | + `otelcol.receiver.otlp` (`172.17.0.1:4318`) → batch → Tempo; `traceId`/`spanId` log → structured metadata Loki |
-| [`.../datasources/tempo-dev-server.yml`](../observability/grafana/dev-server/datasources/tempo-dev-server.yml) | `/etc/grafana/provisioning/datasources/tempo.yml` | datasource `Tempo` (uid `tempo`), trace → log Loki |
-| [`.../datasources/loki-dev-server.yml`](../observability/grafana/dev-server/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | + derived field `traceId` → Tempo |
+| [`.../datasources/tempo-dev-server.yml`](../observability/grafana/dev-server/datasources/tempo-dev-server.yml) | `/etc/grafana/provisioning/datasources/tempo.yml` | datasource `Tempo` (uid `tempo`), trace → log Loki (`$${__trace.traceId}`, [7.4](#74-link-log--trace-kosong-escape--datasource-grafana)) |
+| [`.../datasources/loki-dev-server.yml`](../observability/grafana/dev-server/datasources/loki-dev-server.yml) | `/etc/grafana/provisioning/datasources/loki.yml` | + derived field `traceId` → Tempo (`$${__value.raw}`, [7.4](#74-link-log--trace-kosong-escape--datasource-grafana)) |
 
 ### 7.2 Aplikasi: aktifkan export span (variable environment `development`)
 
@@ -566,7 +566,8 @@ curl -s 127.0.0.1:3200/api/v2/traces/$TID | jq '[.trace.resourceSpans[].scopeSpa
 ```
 
 Di Grafana *Explore* → **Tempo** → TraceQL `{ resource.service.name = "book-service" }` atau
-`{ span.correlation.id = "<CID>" }` → buka trace → **Logs for this span**.
+`{ span.correlation.id = "<CID>" }` → buka trace → **Logs for this span**. Query log yang terbuka kosong
+(`traceId=""`)? → [langkah 7.4](#74-link-log--trace-kosong-escape--datasource-grafana).
 
 Catatan:
 
@@ -574,6 +575,63 @@ Catatan:
 * Trace berisi span HTTP server (`http get /api/books`, status, durasi, `correlation.id`). Query JDBC belum di-instrument.
 * Gateway nginx tidak membuat span; `X-Correlation-Id` dari gateway menghubungkan access log gateway dengan trace.
 * Trace tidak muncul → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Trace tidak muncul di Tempo*).
+
+### 7.4 Link log ↔ trace kosong: escape `$${...}` (datasource Grafana)
+
+**Gejala:** klik `traceId` di log Loki, link `correlationId`, atau **Logs for this span** di Tempo membuka query
+kosong (`{env="dev"} | traceId=""`). Health datasource tetap **OK**, jadi masalah ini tidak terlihat di halaman datasource.
+
+**Penyebab:** saat provisioning, Grafana mengganti setiap `${NAMA}` di file `provisioning/datasources/*.yml` dengan
+**environment variable**. `${__value.raw}` & `${__trace.traceId}` (variable Grafana) tidak ada di environment, jadi
+berubah menjadi string kosong sebelum disimpan.
+
+**Perbaikan:** tulis `$${...}` di file provisioning (escape `$`); Grafana menyimpannya sebagai `${...}`. File di repo sudah
+memakainya ([`loki-dev-server.yml`](../observability/grafana/dev-server/datasources/loki-dev-server.yml),
+[`tempo-dev-server.yml`](../observability/grafana/dev-server/datasources/tempo-dev-server.yml)):
+
+```yaml
+url: '{env="dev"} | correlationId="$${__value.raw}"'   # loki: derived field correlationId
+url: '$${__value.raw}'                                 # loki: derived field traceId -> Tempo
+query: '{env="dev"} | traceId="$${__trace.traceId}"'   # tempo: tracesToLogsV2
+```
+
+Terapkan ulang di server (dengan backup):
+
+```bash
+# dari laptop
+scp -P <SSH_PORT> observability/grafana/dev-server/datasources/{loki,tempo}-dev-server.yml <SSH_USER>@<DEV_HOST>:/tmp/
+
+# di server
+D=/etc/grafana/provisioning/datasources; TS=$(date +%Y%m%d%H%M)
+for n in loki tempo; do
+  sudo cp -p $D/$n.yml /root/grafana-ds-$n.yml.bak-$TS
+  sudo install -m 640 -o root -g grafana /tmp/$n-dev-server.yml $D/$n.yml
+done
+sudo systemctl restart grafana-server
+curl -s 127.0.0.1:3000/api/health          # "database": "ok"
+```
+
+Verifikasi nilai yang **tersimpan**, tanpa password admin (membaca database Grafana read-only; `sqlite3` tidak terpasang):
+
+```bash
+sudo python3 -c '
+import sqlite3, json
+c = sqlite3.connect("file:/var/lib/grafana/grafana.db?mode=ro", uri=True)
+for uid, j in c.execute("select uid, json_data from data_source where uid in (\"loki\", \"tempo\")"):
+    d = json.loads(j)
+    for f in d.get("derivedFields", []): print(uid, f["name"], "->", f["url"])
+    if "tracesToLogsV2" in d: print(uid, "tracesToLogsV2 ->", d["tracesToLogsV2"]["query"])
+'
+# loki correlationId -> {env="dev"} | correlationId="${__value.raw}"
+# loki traceId -> ${__value.raw}
+# tempo tracesToLogsV2 -> {env="dev"} | traceId="${__trace.traceId}"
+```
+
+Dengan password admin, cara lain: `curl -s -u admin:<pw> 127.0.0.1:3000/api/datasources/uid/tempo | jq .jsonData.tracesToLogsV2.query`.
+Rollback: salin kembali `/root/grafana-ds-<loki|tempo>.yml.bak-<TS>` ke `$D/<loki|tempo>.yml`, lalu restart `grafana-server`.
+
+> Diterapkan di dev server 12/12/2026 (sebelumnya ketiga link kosong). Grafana Compose lokal memakai escape yang sama
+> ([`observability-docker-compose.md`](observability-docker-compose.md); bukti: [evidence Grafana stack](evidence/grafana-stack-evidence.md)).
 
 ## 8. Padanan dengan Grafana stack Docker Compose
 
