@@ -83,7 +83,8 @@ Kebijakan: **secret tidak disimpan di disk dev server.** Job deploy mengirim kon
 Simpan di GitHub environment **`development`** (dijalankan dari laptop):
 
 > Secret/variable koneksi SSH (`DEPLOY_ENABLED`, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PORT`, `DEPLOY_SSH_KEY`,
-> `DEPLOY_KNOWN_HOSTS`) dijelaskan di [README → CI/CD](../README.md#cicd-github-actions); di bawah ini konfigurasi aplikasinya.
+> `DEPLOY_KNOWN_HOSTS`) dijelaskan di [README → CI/CD](../README.md#cicd-github-actions); cara isi `DEPLOY_KNOWN_HOSTS`
+> untuk dev server di [langkah 4.1](#41-koneksi-ssh-deploy_known_hosts). Di bawah ini konfigurasi aplikasinya.
 
 ```bash
 REPO=hendisantika/belajar-sesi12
@@ -147,6 +148,47 @@ docker rm -f sesi12-db-1 2>/dev/null; docker volume rm sesi12_pgdata 2>/dev/null
 > Di server **jangan** menjalankan `docker compose up` manual (secret tidak ada → container dibuat
 > ulang tanpa password). Redeploy lewat *Actions → CI/CD → Run workflow*. Perintah baca seperti
 > `docker compose ps` / `docker compose logs -f api` aman dipakai.
+
+### 4.1 Koneksi SSH: `DEPLOY_KNOWN_HOSTS`
+
+Job deploy menulis isi secret ini ke `~/.ssh/known_hosts` runner, lalu `ssh`/`scp` berjalan dengan `BatchMode yes`:
+runner **hanya mau konek bila host key dev server cocok** (tanpa prompt, cegah MITM). Isinya = public host key server
+dalam format baris `known_hosts`.
+
+| Item | Dev server |
+|---|---|
+| Lokasi secret | **repo secret** (bukan environment `development`), sama seperti `DEPLOY_HOST`/`DEPLOY_USER`/`DEPLOY_SSH_KEY` |
+| Port SSH | non-22 → repo variable `DEPLOY_PORT`; host di `known_hosts` ditulis `[<host>]:<port>` |
+| Isi | 3 baris: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa` (satu baris yang cocok sudah cukup) |
+| Contoh baris | `[203.0.113.10]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...` |
+
+Isi / perbarui (dari laptop). Host diketik manual karena `DEPLOY_HOST` adalah secret (tidak bisa dibaca balik):
+
+```bash
+REPO=hendisantika/belajar-sesi12
+HOST=<ip-dev-server>
+PORT=$(gh variable get DEPLOY_PORT --repo $REPO)
+
+# 1. Fingerprint dari jaringan
+ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | ssh-keygen -lf -
+
+# 2. Bandingkan dengan fingerprint di server sendiri (lewat sesi SSH/konsol yang sudah tepercaya)
+#    sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+#    atau dengan known_hosts laptop yang sudah pernah konek: ssh-keygen -F "[$HOST]:$PORT" -l
+
+# 3. Bila SHA256:... sama -> simpan (di-pipe, tidak ditulis ke disk)
+ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS --repo $REPO
+```
+
+`ssh-keyscan` menerima key apa pun yang dikirim server saat itu, jadi langkah 2 yang membuat secret ini bisa dipercaya.
+
+| Gejala di job *Deploy (SSH)* | Penyebab | Tindakan |
+|---|---|---|
+| `Host key verification failed` di *Copy compose & config ke server* | secret kosong / salah / host ditulis tanpa `[..]:<port>` | ulangi langkah 1–3 |
+| Gagal setelah server di-reinstall / SSH host key di-regenerate | host key server memang berganti | verifikasi fingerprint baru di server (langkah 2), lalu langkah 3 |
+| Host key berubah tanpa ada perubahan server | kemungkinan IP berpindah atau MITM | **jangan** langsung scan ulang; cek ke admin server dulu |
+
+Secret ini tidak berlaku surut: perubahan dipakai di run berikutnya (*Re-run jobs* / *Run workflow*).
 
 ## 5. Registry image: Docker Hub (`DEPLOY_REGISTRY=dockerhub`)
 
