@@ -30,13 +30,17 @@ Implementasi materi `Sesi 12 - Docker, CI-CD & Production Observability.pptx` me
   client ──► gateway (nginx) ──► api / book-service ──► db (PostgreSQL 19 (alpine 3.24))
              X-Correlation-Id      Flyway, Actuator,        volume pgdata
              access log JSON       log JSON (ECS)
-                                        ▲
+                │                       ▲   │ span OTLP (alloy:4318)
+                │ log stdout gateway+api│   ▼
+                └──────────► alloy ─────┼───────► tempo :3200 (trace)
+                  (docker.sock)  │      │
+                                 └──────┼───────► loki :3100 (log)
                      prometheus ────────┘ scrape /actuator/prometheus tiap 15s
                          ▲
-                     grafana :3000 (dashboard "Book Service - Sesi 12")
+                     grafana :3000 (dashboard "Book Service - Sesi 12", Explore Loki & Tempo)
 ```
 
-Diagram di atas = lokal (Docker Compose, profile `local-db,observability`). Di **dev server**:
+Diagram di atas = lokal (Docker Compose, profile `local-db,observability`) → [Grafana stack via Docker Compose](#grafana-stack-via-docker-compose-lokal). Di **dev server**:
 
 ```
   internet ─► :8080 gateway ─► api :8081 (127.0.0.1) ─► PostgreSQL 19 di host (host.docker.internal)
@@ -63,7 +67,8 @@ Salah satu komponen tidak jalan (gateway `504`, api *unhealthy*, db, target Prom
 * springdoc-openapi 3 (Swagger UI / OpenAPI 3), Spring Data JPA pagination (`PagedModel`), JPA Specification (dynamic query)
 * Spring Boot Actuator, Micrometer (Prometheus registry, Tracing → OpenTelemetry + exporter OTLP)
 * Testcontainers 2 (integration test)
-* Docker multi-stage, Docker Compose, nginx, Prometheus, Grafana
+* Docker multi-stage, Docker Compose, nginx
+* Grafana stack: Prometheus, Grafana, **Loki** (log), **Tempo** (trace), **Alloy** (collector) — via Docker Compose (lokal) & native (dev server)
 * GitHub Actions + Trivy (SCA & image scan), GHCR
 
 ## Flyway migration
@@ -123,7 +128,7 @@ docker compose ps        # tunggu db, api, gateway -> (healthy)
 
 **Grafana stack** (Prometheus, Grafana, Loki, Tempo, Alloy) ikut jalan lewat profile `observability`: log container
 `api` & `gateway` → Loki, span aplikasi → Tempo, lompat log ↔ trace di Grafana. Panduan lengkap (konfigurasi `.env`
-tracing, verifikasi, query, masalah umum): [`docs/observability-docker-compose.md`](docs/observability-docker-compose.md).
+tracing, verifikasi, query, masalah umum): [`docs/observability-docker-compose.md`](docs/observability-docker-compose.md); ringkasan: [Observability → Grafana stack via Docker Compose](#grafana-stack-via-docker-compose-lokal).
 
 Grafana stack di atas hanya untuk lokal (profile `observability`). Di dev server semuanya di-install
 manual dan diakses lewat SSH tunnel → [Akses Grafana dev server](#akses-grafana-dev-server) (port lokal `13000`/`19090` agar tidak bentrok dengan `3000`/`9090` di atas).
@@ -383,6 +388,43 @@ Contoh lengkap: [observability-dev langkah 3.1](docs/observability-dev-server.md
 Config gateway adalah **template** ([`gateway/templates/default.conf.template`](gateway/templates/default.conf.template)):
 image nginx me-render `${GATEWAY_*}` saat container start; `deploy.sh` me-render ulang sebelum reload.
 
+### Grafana stack via Docker Compose (lokal)
+
+Seluruh Grafana stack bisa dijalankan di laptop bersama aplikasi lewat profile Compose `observability`
+(panduan lengkap: [`docs/observability-docker-compose.md`](docs/observability-docker-compose.md)).
+
+| Komponen | Image | Fungsi | URL |
+|---|---|---|---|
+| Prometheus | `prom/prometheus:v3.16.0` | metrics `/actuator/prometheus` + alert rules | http://localhost:9090 |
+| Grafana | `grafana/grafana:13.3.2` | dashboard, *Explore* log & trace | http://localhost:3000 |
+| Loki | `grafana/loki:3.7.11` | log (LogQL), retensi 3 hari | http://localhost:3100 |
+| Tempo | `grafana/tempo:3.1.2` | trace (TraceQL), retensi 3 hari | http://localhost:3200 |
+| Alloy | `grafana/alloy:v1.22.1` | log container `api`/`gateway` → Loki; span OTLP `alloy:4318` → Tempo | http://localhost:12345 |
+
+Semua port hanya di `127.0.0.1`. Isi `.env` (dari [`.env.example`](.env.example)):
+
+```dotenv
+COMPOSE_PROFILES=local-db,observability
+GRAFANA_ADMIN_PASSWORD=ganti-dengan-password-kuat
+TRACING_SAMPLING=1.0
+OTLP_TRACING_ENABLED=true
+OTLP_TRACING_ENDPOINT=http://alloy:4318/v1/traces
+```
+
+```shell
+docker compose up -d --build
+docker compose restart grafana        # hanya bila Grafana sudah jalan sebelumnya (muat datasource Loki/Tempo baru)
+
+# cek cepat: 1 request -> log di Loki & trace di Tempo
+CID=cek-$(date +%s); curl -s -o /dev/null -H "X-Correlation-Id: $CID" localhost:8080/api/books; sleep 15
+curl -sG localhost:3100/loki/api/v1/query_range --data-urlencode "query={env=\"local\"} | correlationId=\"$CID\"" | jq -r '.data.result[].stream.service'   # api, gateway
+```
+
+Di Grafana (http://localhost:3000, login `admin`): *Explore* → **Loki** `{service="api"}` / **Tempo**
+`{ resource.service.name = "book-service" }`; dari log klik `traceId` → **Lihat trace di Tempo**, dari span →
+**Logs for this span**. Label `env="local"` (dev server: `env="dev"`). Masalah umum (datasource tidak muncul, log/trace
+kosong, `Failed to export spans`): [panduan langkah 8](docs/observability-docker-compose.md#8-masalah-umum).
+
 ### Akses Grafana dev server
 
 Grafana, Prometheus, Loki & Tempo di dev server **hanya listen di `127.0.0.1`** (tidak dibuka ke internet) → akses
@@ -465,4 +507,5 @@ container, diagnosa JVM).
 - [x] Health endpoint dan log terverifikasi
 - [x] Artefak di-commit ke repository
 - [x] Deploy otomatis ke dev server (job *Deploy (SSH)*, [`docs/deploy-dev-server.md`](docs/deploy-dev-server.md))
+- [x] Grafana stack (Prometheus, Grafana, Loki, Tempo, Alloy): lokal via Docker Compose ([panduan](docs/observability-docker-compose.md)) & native di dev server ([`docs/observability-dev-server.md`](docs/observability-dev-server.md))
 - [x] Runbook troubleshooting container unhealthy & pipeline gagal ([`docs/troubleshooting.md`](docs/troubleshooting.md))
