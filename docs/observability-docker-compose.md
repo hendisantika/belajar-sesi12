@@ -25,12 +25,20 @@ Semua port di-publish **hanya ke `127.0.0.1`** (tidak bisa diakses dari jaringan
                                     Grafana :3000 ── datasource Prometheus, Loki, Tempo ─┘
 ```
 
-Terkait: [README → Menjalankan](../README.md#menjalankan) · [README → Observability](../README.md#observability) ·
-dev server: [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook](troubleshooting.md).
+Terkait di README:
+
+* [Grafana stack via Docker Compose (lokal)](../README.md#grafana-stack-via-docker-compose-lokal): ringkasan dokumen ini (komponen, `.env`, cek cepat).
+* [Arsitektur](../README.md#arsitektur): diagram lokal gateway → api → Alloy → Loki/Tempo, Prometheus & Grafana.
+* [Menjalankan → Seluruh stack dengan Docker Compose](../README.md#2-seluruh-stack-dengan-docker-compose): `.env`, profile, URL lokal.
+* [Observability](../README.md#observability): sinyal yang dikumpulkan (health, metrics, tracing, log JSON, `correlationId`) & alert rules.
+* [Akses Grafana dev server](../README.md#akses-grafana-dev-server): versi dev server (native, SSH tunnel).
+* [CI/CD](../README.md#cicd-github-actions): smoke test CI mematikan export span (profile `observability` tidak dijalankan di CI).
+
+Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose).
 
 ## 1. Prasyarat
 
-* Docker Engine / Docker Desktop dengan **Docker Compose v2** (`docker compose version`).
+* Docker Engine / Docker Desktop dengan **Docker Compose v2** (`docker compose version`); prasyarat aplikasi: [README → Prasyarat](../README.md#prasyarat).
 * RAM bebas ± 2 GB untuk seluruh stack (aplikasi + PostgreSQL + 5 komponen observability).
 * Port `8080`, `8081`, `3000`, `3100`, `3200`, `9090`, `12345` di `127.0.0.1` belum dipakai (ubah lewat `*_HOST_PORT` di
   `.env` bila bentrok, [langkah 6](#6-port--konfigurasi)).
@@ -41,7 +49,7 @@ dev server: [`observability-dev-server.md`](observability-dev-server.md) · masa
 cp .env.example .env      # .env TIDAK di-commit
 ```
 
-Isi minimal (lihat [`.env.example`](../.env.example)):
+Isi minimal (lihat [`.env.example`](../.env.example); variable lain: [README → Menjalankan](../README.md#2-seluruh-stack-dengan-docker-compose)):
 
 ```dotenv
 COMPOSE_PROJECT_NAME=sesi12                 # Alloy hanya membaca log container project "sesi12"
@@ -105,7 +113,7 @@ for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/ap
 
 ## 5. Memakai Grafana
 
-Buka http://localhost:3000, login `admin` / `GRAFANA_ADMIN_PASSWORD`.
+Buka http://localhost:3000, login `admin` / `GRAFANA_ADMIN_PASSWORD`. Isi dashboard, format log JSON & alert rules: [README → Observability](../README.md#observability).
 
 | Kebutuhan | Di Grafana |
 |---|---|
