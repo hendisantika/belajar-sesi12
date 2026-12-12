@@ -10,7 +10,7 @@ Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, kon
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus, Grafana, Loki & Tempo native, akses via SSH tunnel —
 [cara akses Grafana dev](#akses-grafana-dev-server)) — alert/metrics → bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
-Grafana stack lokal (Docker Compose): [`observability-docker-compose.md`](observability-docker-compose.md) (masalah umum: [langkah 8](observability-docker-compose.md#8-masalah-umum)).
+Grafana stack lokal (Docker Compose: Prometheus, Grafana, Loki, Tempo, Alloy): [`observability-docker-compose.md`](observability-docker-compose.md) → runbook-nya di [bagian 5](#5-grafana-stack-lokal-docker-compose).
 Actuator dev server **terbuka lengkap** lewat gateway (`GATEWAY_ACTUATOR=full`, kecuali `heapdump`): `http://<DEV_HOST>:8080/actuator/**`
 tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev). Production: default hanya `GET /actuator/health`.
 
@@ -50,6 +50,7 @@ Tidak bisa dibuka / login ditolak → baris *Grafana dev tidak bisa dibuka* di t
 | Trace tidak muncul di Tempo (dev) | `docker exec sesi12-api-1 printenv OTLP_TRACING_ENABLED OTLP_TRACING_ENDPOINT`, `ss -ltn \| grep 4318`, `curl -s 127.0.0.1:12345/metrics \| grep otelcol_exporter_send_failed_spans`, log `api` berisi `Failed to export spans` | Variable belum di-set / belum redeploy; Alloy start sebelum `docker0` ada (receiver gagal bind `172.17.0.1:4318`); Tempo belum *ready*; span baru belum terindeks (± 1 menit) | Set variable ([observability 7.2](observability-dev-server.md#72-aplikasi-aktifkan-export-span-variable-environment-development)) lalu redeploy; drop-in `After=docker.service` + `sudo systemctl restart alloy`; buka trace per `traceId` dulu ([7.3](observability-dev-server.md#73-verifikasi)) |
 | Port observability terbuka ke internet (`9100`, `3100`, `9096`, `3200`, `4317`, `9095`) | *(laptop)* `curl -m 5 http://<DEV_HOST>:<port>/` harus gagal; di server `ss -ltn` | Default paket: node-exporter, Loki & Tempo listen `0.0.0.0` | [observability 1.5 (node-exporter)](observability-dev-server.md#15-node-exporter-listen-hanya-di-localhost) & [6.2 (Loki)](observability-dev-server.md#62-konfigurasi-dari-repo) & [7.1 (Tempo)](observability-dev-server.md#71-install--konfigurasi) |
 | Actuator dev 404 lewat `:8080` (mis. `/actuator/env`) | `curl -s <DEV_HOST>:8080/actuator \| jq '._links \| keys'`, `docker compose exec gateway printenv GATEWAY_ACTUATOR` | `GATEWAY_ACTUATOR` bukan `full` → hanya `/actuator/health`; endpoint tidak ada di `ACTUATOR_EXPOSURE_INCLUDE`/ada di `EXCLUDE`; `heapdump` **memang** dikecualikan | Set variable environment `development` ([deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) lalu redeploy (*Run workflow*); daftar endpoint di [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev) |
+| Grafana stack lokal (Compose): datasource Loki/Tempo tidak ada, log/trace kosong, `Failed to export spans` | `docker compose ps loki tempo alloy grafana`, `curl -s localhost:12345/-/ready` | Grafana lama belum restart, `OTLP_TRACING_ENABLED` belum di `.env`, profile `observability` tidak jalan | [Bagian 5](#5-grafana-stack-lokal-docker-compose) |
 | Gateway tidak start: `open() "/etc/nginx/actuator/<x>.conf" failed` | `docker compose logs gateway` | Nilai `GATEWAY_ACTUATOR` salah ketik | Pakai `none`, `health`, atau `full` (variable environment); deploy otomatis rollback |
 | Port tidak bisa diakses | `docker compose ps`, `lsof -iTCP:8080 -sTCP:LISTEN` | Mapping port salah / bentrok | Ubah `*_HOST_PORT` di `.env` ([tabel port di README → Menjalankan](../README.md#menjalankan)), cek firewall |
 | Flyway gagal saat start | `docker compose logs api \| grep -i flyway` | Checksum migration berubah, versi duplikat, SQL salah | **Jangan edit migration yang sudah jalan**; buat `V<n+1>_...` ([konvensi nama](../README.md#flyway-migration)); dev: `flyway repair` |
@@ -85,6 +86,9 @@ curl -s $H/actuator/metrics/http.server.requests | jq '.measurements'    # total
 Dev server: log juga tersimpan di **Loki** (15 hari, tetap ada setelah container dibuat ulang saat deploy) → Grafana
 *Explore* → **Loki**, mis. `{env="dev", level=~"ERROR|WARN"}` atau `{env="dev"} | correlationId="<id>"`
 ([observability langkah 6.4](observability-dev-server.md#64-query-logql-berguna)). `docker compose logs` hanya berisi log container yang sedang jalan.
+
+Lokal dengan Grafana stack Compose: log & trace yang sama ada di Loki/Tempo lokal (label `env="local"`) → Grafana
+http://localhost:3000 → *Explore* → **Loki** `{env="local", level=~"ERROR|WARN"}`; tidak muncul → [bagian 5](#5-grafana-stack-lokal-docker-compose).
 
 Filter log JSON dengan `jq`:
 
@@ -219,3 +223,39 @@ Ringkasan yang sama ada di [README → Perbandingan pull image di dev server](..
   (dev server, [observability 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev)).
 * Jangan menjalankan `docker compose pull`/`up` manual di server tanpa konfigurasi dari pipeline (secret tidak ada di server,
   lihat catatan [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)); redeploy lewat *Run workflow* ([langkah 6](deploy-dev-server.md#6-deploy)).
+
+## 5. Grafana stack lokal (Docker Compose)
+
+Untuk stack Prometheus, Grafana, Loki, Tempo & Alloy yang jalan lewat profile Compose `observability` di laptop
+(instalasi: [`observability-docker-compose.md`](observability-docker-compose.md)). Dev server (native) punya baris sendiri di [tabel diagnosa cepat](#1-tabel-diagnosa-cepat).
+
+Perintah diagnosa:
+
+```shell
+docker compose ps loki tempo alloy grafana                       # semua Up
+curl -s localhost:3100/ready; echo                               # ready (± 30 dtk setelah start: "Ingester not ready")
+curl -s localhost:3200/ready; echo                               # ready
+curl -s localhost:12345/-/ready; echo                            # Alloy is ready.
+curl -s localhost:12345/api/v0/web/components | jq -r '.[] | "\(.localID) \(.health.state)"'   # semua komponen healthy
+curl -s localhost:3100/loki/api/v1/label/service/values; echo    # ["api","gateway"]
+curl -s localhost:12345/metrics | grep -E '^loki_write_(sent|dropped)_entries_total|^otelcol_(receiver_accepted|exporter_sent|exporter_send_failed)_spans'
+docker compose exec api printenv OTLP_TRACING_ENABLED OTLP_TRACING_ENDPOINT   # true  http://alloy:4318/v1/traces
+docker compose logs --since 10m alloy | grep -E 'level=(error|warn)'
+```
+
+| Gejala | Cek | Penyebab | Perbaikan |
+|---|---|---|---|
+| Datasource **Loki/Tempo tidak ada** di Grafana | Grafana → *Connections → Data sources* | Container Grafana sudah jalan sebelum datasource baru ditambahkan (tidak dibuat ulang) | `docker compose restart grafana` |
+| Datasource Loki/Tempo ada tapi **error** | `curl -s -u admin:<pw> localhost:3000/api/datasources/uid/loki/health` | Service `loki`/`tempo` belum jalan / belum *ready* | `docker compose up -d loki tempo`, tunggu `/ready` |
+| **Log tidak muncul** di Loki | `label/service/values` kosong; komponen `loki.source.docker.sesi12` tidak *healthy* | `COMPOSE_PROJECT_NAME` bukan `sesi12` (filter Alloy); Alloy tidak bisa baca `/var/run/docker.sock`; Loki belum *ready* | Set `COMPOSE_PROJECT_NAME=sesi12` di `.env` lalu `docker compose up -d`; cek mount socket & `docker compose logs alloy` |
+| Log ada, tapi **db/prometheus/grafana ikut masuk** | `label/service/values` | Filter `keep` (`api\|gateway`) di config Alloy diubah | Kembalikan [`config-compose.alloy`](../observability/alloy/config-compose.alloy) lalu `docker compose restart alloy` |
+| **Trace tidak muncul** di Tempo | `printenv OTLP_TRACING_ENABLED` = `false`; `otelcol_receiver_accepted_spans_total` 0 | Variable tracing belum ada di `.env` (default: tidak export) | Tambah `TRACING_SAMPLING=1.0`, `OTLP_TRACING_ENABLED=true`, `OTLP_TRACING_ENDPOINT=http://alloy:4318/v1/traces` → `docker compose up -d api` |
+| Span diterima Alloy tapi tidak sampai Tempo | `otelcol_exporter_send_failed_spans_total` > 0 | Tempo mati / belum *ready* | `docker compose up -d tempo`; `docker compose logs tempo` |
+| Trace ada saat dibuka per ID, tapi **tidak ketemu di Search/TraceQL** | buka `localhost:3200/api/v2/traces/<traceId>` | Span baru belum terindeks | Tunggu ± 30–60 detik |
+| Log `api` penuh **`Failed to export spans`** | `docker compose ps alloy` | `OTLP_TRACING_ENABLED=true` tapi profile `observability` tidak jalan (Alloy tidak ada) | Jalankan profile `observability` atau set `OTLP_TRACING_ENABLED=false` |
+| **Port sudah dipakai** saat `up` | `lsof -nP -iTCP:<port> -sTCP:LISTEN` | Port `3000`/`3100`/`3200`/`9090`/`12345` dipakai proses lain | Ubah `*_HOST_PORT` di `.env` ([panduan langkah 6](observability-docker-compose.md#6-port--konfigurasi)) |
+| Disk laptop penuh | `docker system df -v \| grep -E 'sesi12_(loki\|tempo\|alloy)-data'` | Data log/trace menumpuk (retensi 3 hari) | `docker compose stop loki tempo alloy` lalu `docker volume rm sesi12_loki-data sesi12_tempo-data sesi12_alloy-data` |
+
+Smoke test CI tidak menjalankan profile `observability`; CI mematikan export span (`OTLP_TRACING_ENABLED=false`), jadi
+gejala di atas tidak memengaruhi pipeline. Masalah umum ringkas juga ada di [panduan langkah 8](observability-docker-compose.md#8-masalah-umum).
+
