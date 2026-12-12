@@ -98,11 +98,43 @@ if [[ -n "${GRAFANA_ADMIN_PASSWORD:-}" ]]; then
   curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" "$GRAF/api/datasources/uid/loki" | jq -r '.jsonData.derivedFields[] | "\(.name) -> \(.datasourceUid // "url"): \(.url)"'
   echo; echo "# Tempo tracesToLogsV2 (trace -> log)"
   curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" "$GRAF/api/datasources/uid/tempo" | jq -r '.jsonData.tracesToLogsV2 | "datasource=\(.datasourceUid) query=\(.query)"'
+  echo; echo "# Cek: link log <-> trace tidak kosong (escape \$\${...} di file provisioning)"
+  LINKS=$( { curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" "$GRAF/api/datasources/uid/loki" | jq -r '.jsonData.derivedFields[].url'
+             curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" "$GRAF/api/datasources/uid/tempo" | jq -r '.jsonData.tracesToLogsV2.query'; } )
+  N_OK=$(grep -c '\${__' <<<"$LINKS" || true)
+  if [[ "$N_OK" -eq 3 ]]; then echo "OK: 3/3 link berisi variable Grafana \${__...}"
+  else echo "GAGAL: hanya $N_OK/3 link berisi \${__...} -> file datasource belum memakai escape \$\${...}"; fi
   echo; echo "# Dashboard"
   curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" "$GRAF/api/search?type=dash-db" | jq -r '.[] | "\(.folderTitle // "General") / \(.title)"'
 else
   echo "GRAFANA_ADMIN_PASSWORD tidak di-set: bagian ini dilewati"
 fi
+fence
+
+echo; echo "Sumber di file provisioning (ditulis \`\$\${...}\` agar tidak diganti environment variable oleh Grafana):"
+fence yaml
+grep -Hn '\$\${__' observability/grafana/provisioning/datasources/*.yml | sed 's|^observability/grafana/provisioning/datasources/||'
+fence
+
+echo; echo "### 6.1 Perbaikan escape \`\$\${...}\` (sebelum → sesudah)"
+echo
+echo "Provisioning Grafana mengganti \`\${NAMA}\` di file datasource dengan environment variable. Sebelum perbaikan"
+echo "([#75](https://github.com/hendisantika/belajar-sesi12/issues/75)) file memakai \`\${__value.raw}\` / \`\${__trace.traceId}\` tanpa escape,"
+echo "sehingga nilai tersimpan kosong walau health datasource **OK**. Hasil saat pertama kali evidence ini diambil (12/12/2026 09:08 WIB):"
+echo
+echo "| Link | Sebelum (tanpa escape) | Sesudah (\`\$\${...}\`) |"
+echo "|---|---|---|"
+echo "| Log → log (\`correlationId\`) | \`{env=\"local\"} \\| correlationId=\"\"\` | \`{env=\"local\"} \\| correlationId=\"\${__value.raw}\"\` |"
+echo "| Log → trace (\`traceId\`) | *(kosong)* | \`\${__value.raw}\` |"
+echo "| Trace → log (*Logs for this span*) | \`{env=\"local\"} \\| traceId=\"\"\` | \`{env=\"local\"} \\| traceId=\"\${__trace.traceId}\"\` |"
+echo
+echo "Dev server (native) diperbaiki dengan escape yang sama di file (\`grafana/dev-server/datasources/\`) pada 12/12/2026; nilai tersimpan"
+echo "dibaca read-only dari \`/var/lib/grafana/grafana.db\` ([observability-dev 7.4](../observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana)):"
+echo
+fence
+echo 'loki correlationId -> {env="dev"} | correlationId="${__value.raw}"'
+echo 'loki traceId -> ${__value.raw}'
+echo 'tempo tracesToLogsV2 -> {env="dev"} | traceId="${__trace.traceId}"'
 fence
 
 echo; echo "## 7. Prometheus: target scrape"
@@ -114,7 +146,7 @@ echo; echo "## Kesimpulan"
 echo
 echo "* Log \`gateway\` & \`api\` untuk satu request (\`correlationId=$CID\`) terkumpul di Loki lewat Alloy (label \`env=\"local\"\`)."
 echo "* \`traceId\` di log \`api\` membuka trace yang sama di Tempo; TraceQL \`span.correlation.id\` menemukan trace dari \`correlationId\`."
-echo "* Grafana: datasource Loki → Tempo (\`traceId\`) & Tempo → Loki (*Logs for this span*) terpasang lewat provisioning."
+echo "* Grafana: datasource Loki → Tempo (\`traceId\`) & Tempo → Loki (*Logs for this span*) terpasang lewat provisioning; variable Grafana di file ditulis \`\$\${...}\` agar tidak kosong ([6.1](#61-perbaikan-escape--sebelum--sesudah))."
 echo "* Masalah: [runbook bagian 5](../troubleshooting.md#5-grafana-stack-lokal-docker-compose)."
 } > "$OUT"
 
