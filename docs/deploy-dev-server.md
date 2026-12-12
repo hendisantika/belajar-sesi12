@@ -355,6 +355,11 @@ Cek hasil deploy di Grafana:
 Ringkasan yang sama ada di [README → Akses Grafana dev server](../README.md#akses-grafana-dev-server); tidak bisa dibuka /
 login ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*).
 
+> **Link log ↔ trace membuka query kosong** (`traceId=""`, `correlationId=""`) walau health datasource OK? Provisioning
+> Grafana mengganti `${__value.raw}` / `${__trace.traceId}` di file datasource dengan environment variable (kosong).
+> File di repo sudah memakai escape `$${...}` dan sudah diterapkan di dev server 12/12/2026; cara cek & terapkan ulang:
+> [observability-dev 7.4](observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana).
+
 ### 7.2 Grafana stack: Docker Compose vs native (dev server)
 
 Repo ini punya **dua cara** menjalankan Grafana stack (Prometheus, Grafana, Loki, Tempo, Alloy) dengan fungsi yang sama:
@@ -380,4 +385,10 @@ Repo ini punya **dua cara** menjalankan Grafana stack (Prometheus, Grafana, Loki
 Alur yang disarankan: coba dashboard, query LogQL/TraceQL & alert di **laptop** dengan Docker Compose dulu, lalu pasang
 versi native di dev server. File config keduanya ada di repo berdampingan: `*-compose.*` & `grafana/provisioning/`
 (laptop), `*-dev-server.*` & `grafana/dev-server/` (dev server).
+
+**Perubahan config observability tidak ikut deploy.** Pipeline hanya men-deploy `api` & `gateway`; file di
+`observability/**/*-dev-server.*` dan `observability/grafana/dev-server/` harus disalin manual ke server lalu service
+terkait di-restart. Contoh: perbaikan escape `$${...}` di datasource Loki/Tempo (link log ↔ trace kosong) diterapkan
+manual → [observability-dev 7.4](observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana). Di laptop cukup
+`docker compose restart grafana` karena folder `grafana/provisioning/` di-mount.
 
