@@ -1,4 +1,5 @@
 # Datasource Tempo untuk Grafana Compose LOKAL (dev server: ../../dev-server/datasources/tempo-dev-server.yml)
+# "$${...}" = escape: provisioning Grafana mengganti ${...} dengan environment variable (hasilnya kosong).
 apiVersion: 1
 datasources:
   - name: Tempo
@@ -12,7 +13,7 @@ datasources:
         spanStartTimeShift: -5m
         spanEndTimeShift: 5m
         customQuery: true
-        query: '{env="local"} | traceId="${__trace.traceId}"'
+        query: '{env="local"} | traceId="$${__trace.traceId}"'
       lokiSearch:
         datasourceUid: loki
       nodeGraph:

@@ -1,6 +1,7 @@
 # =====================================================================
 # Datasource Tempo untuk Grafana NATIVE di dev server.
 # (Folder dev-server/ TIDAK di-mount ke Grafana Compose lokal; datasource lokal ada di provisioning/datasources/)
+# "$${...}" = escape: provisioning Grafana mengganti ${...} dengan environment variable (hasilnya kosong).
 # Menyalin ke: /etc/grafana/provisioning/datasources/tempo.yml  (docs/observability-dev-server.md langkah 7)
 # Trace -> log: tombol "Logs for this span" membuka log Loki dengan traceId yang sama.
 # =====================================================================
@@ -17,7 +18,7 @@ datasources:
         spanStartTimeShift: -5m
         spanEndTimeShift: 5m
         customQuery: true
-        query: '{env="dev"} | traceId="${__trace.traceId}"'
+        query: '{env="dev"} | traceId="$${__trace.traceId}"'
       lokiSearch:
         datasourceUid: loki
       nodeGraph:
