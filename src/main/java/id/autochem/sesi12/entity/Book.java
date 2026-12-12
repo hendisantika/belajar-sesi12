@@ -11,6 +11,10 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import lombok.ToString;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -28,8 +32,13 @@ import java.util.List;
  * Date: 18/01/19
  * Time: 22.05
  */
+// Sengaja tanpa @Data: equals/hashCode bawaan Lombok bermasalah pada entity JPA (id berubah setelah persist,
+// koleksi lazy). @Setter hanya di field yang boleh diubah klien; id & timestamp dikelola JPA/Hibernate (tanpa setter).
 @Entity
 @Table(name = "book")
+@Getter
+@NoArgsConstructor
+@ToString(exclude = {"createdAt", "updatedAt"})
 public class Book {
 
     @Id
@@ -37,10 +46,13 @@ public class Book {
     @SequenceGenerator(name = "book_seq", sequenceName = "book_seq", allocationSize = 50)
     private Long id;
 
+    @Setter
     private String name;
 
+    @Setter
     private String description;
 
+    @Setter
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "tag", joinColumns = @JoinColumn(name = "book_id"))
     @Column(name = "value")
@@ -58,54 +70,5 @@ public class Book {
         this.name = name;
         this.description = description;
         this.tags = tags;
-    }
-
-    public Book() {
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
-    }
-
-    public List<String> getTags() {
-        return tags;
-    }
-
-    public void setTags(List<String> tags) {
-        this.tags = tags;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
-
-    @Override
-    public String toString() {
-        return "Book{" +
-                "id=" + id +
-                ", name='" + name + '\'' +
-                ", description='" + description + '\'' +
-                ", tags=" + tags +
-                '}';
     }
 }
