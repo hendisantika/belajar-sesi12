@@ -214,11 +214,25 @@ Grafana stack native di dev server ([`observability-dev-server.md`](observabilit
 | Endpoint span aplikasi | `http://alloy:4318/v1/traces` (`.env`) | `http://host.docker.internal:4318/v1/traces` (Alloy di IP `docker0`), variable environment `development` ([observability-dev 7.2](observability-dev-server.md#72-aplikasi-aktifkan-export-span-variable-environment-development), [deploy-dev langkah 4](deploy-dev-server.md#4-konfigurasi--secret-di-github-tidak-ada-env-di-server)) |
 | Retensi Loki/Tempo | 3 hari | 15 hari |
 | Akses Grafana | http://localhost:3000 | SSH tunnel → http://localhost:13000 ([observability-dev 3](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [README](../README.md#akses-grafana-dev-server), [deploy-dev 7.1](deploy-dev-server.md#71-akses-grafana-dev)) |
+| Koneksi SSH | tidak ada; `docker compose` langsung di laptop | job *Deploy (SSH)* GitHub Actions, host key server diverifikasi dari repo secret `DEPLOY_KNOWN_HOSTS` (lihat catatan di bawah) |
 | Config | `*-compose.*`, `grafana/provisioning/` (di-mount) | `*-dev-server.*`, `grafana/dev-server/` (disalin ke `/etc/...`, [2.3](observability-dev-server.md#23-provisioning-datasource--dashboard-dari-repo)) |
 
 > **Jangan** aktifkan profile `observability` di dev server (`COMPOSE_PROFILES` environment `development` tetap
 > kosong): port bentrok dengan service native → `docker compose up --wait` gagal & `deploy.sh` rollback. Penjelasan:
 > [deploy-dev langkah 7.2](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server).
+
+> **`DEPLOY_KNOWN_HOSTS`** (hanya untuk deploy ke dev server, tidak dipakai stack lokal ini): isinya public host key
+> server dalam format baris `known_hosts`. Port SSH dev bukan 22 → host ditulis `[<host>]:<port>`. Isi / perbarui dari laptop,
+> **setelah** fingerprint dari `ssh-keyscan ... | ssh-keygen -lf -` dicocokkan dengan `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` di server:
+>
+> ```bash
+> ssh-keyscan -p "$(gh variable get DEPLOY_PORT)" <ip-dev-server> 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS
+> ```
+>
+> Secret salah / kosong → deploy berhenti dengan `Host key verification failed` (aplikasi di dev tidak ter-update, sehingga
+> log & trace baru di Grafana dev tetap dari versi lama). Langkah lengkap: [deploy-dev 4.1](deploy-dev-server.md#41-koneksi-ssh-deploy_known_hosts) ·
+> diagnosa: [runbook bagian 6](troubleshooting.md#6-deploy-gagal-host-key-verification-failed-deploy_known_hosts) ·
+> ringkas: [README → CI/CD](../README.md#cicd-github-actions).
 
 ## 8. Masalah umum
 
