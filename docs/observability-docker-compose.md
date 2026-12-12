@@ -35,7 +35,8 @@ Terkait di README:
 * [CI/CD](../README.md#cicd-github-actions): smoke test CI mematikan export span (profile `observability` tidak dijalankan di CI).
 
 Dokumen lain: dev server [`observability-dev-server.md`](observability-dev-server.md) (instalasi native; pasangan config: [bagian 8](observability-dev-server.md#8-padanan-dengan-grafana-stack-docker-compose)) ·
-deploy aplikasi ke dev server [`deploy-dev-server.md`](deploy-dev-server.md) ([7.2 Compose vs native](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server)) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) ([`troubleshooting.md`](troubleshooting.md)).
+deploy aplikasi ke dev server [`deploy-dev-server.md`](deploy-dev-server.md) ([7.2 Compose vs native](deploy-dev-server.md#72-grafana-stack-docker-compose-vs-native-dev-server)) · masalah: [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose) ([`troubleshooting.md`](troubleshooting.md)) ·
+evidence (deliverable): [`docs/evidence/`](evidence).
 
 ## 1. Prasyarat
 
@@ -114,6 +115,10 @@ for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/ap
 # {"status":"OK",...} x3
 ```
 
+Bandingkan dengan evidence yang di-commit: [telusuri satu request via `correlationId`](evidence/health-log-evidence.md#5-telusuri-satu-request-lintas-layanan-via-correlationid)
+(dari `docker compose logs`; dengan stack ini log & trace yang sama bisa dicari di Loki/Tempo) dan
+[metrics Prometheus](evidence/health-log-evidence.md#6-metrics-prometheus).
+
 Ada yang tidak sesuai? Perintah diagnosa lengkap (status komponen Alloy, metrics kirim log/span):
 [runbook bagian 5](troubleshooting.md#5-grafana-stack-lokal-docker-compose).
 
@@ -141,6 +146,14 @@ Catatan:
   `correlationId`, `traceId`, `spanId` disimpan sebagai *structured metadata* (filter dengan `| nama="nilai"`).
 * Trace baru bisa dicari (*Search*/TraceQL) setelah ± 30–60 detik; buka per `traceId` bisa seketika.
 * Alloy hanya membaca log container `api` & `gateway` project `sesi12` (bukan db/prometheus/grafana/loki/tempo).
+
+Latihan dengan evidence ([`docs/evidence/`](evidence)):
+
+| Evidence | Coba lihat di Grafana stack |
+|---|---|
+| [Health, metrics & log](evidence/health-log-evidence.md) (`./scripts/collect-evidence.sh`) | log request di Loki `{env="local"} \| correlationId="<id>"`, lalu klik `traceId` → trace di Tempo; metrics di dashboard *Book Service* |
+| [Kasus DB mati → readiness DOWN](evidence/troubleshooting-db-down.md) (`./scripts/simulate-db-down.sh`) | log di Loki `{service="api", level=~"ERROR\|WARN"}` (`Connection is not available`), panel *HTTP request rate per status* & *HikariCP connections* di dashboard, alert di Prometheus http://localhost:9090/alerts |
+| [Trivy scan](evidence/trivy-scan.md) | (tidak terkait observability; hasil scan image di pipeline CI) |
 
 ## 6. Port & konfigurasi
 
