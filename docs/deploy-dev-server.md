@@ -11,7 +11,8 @@ Container `api` menjangkaunya lewat `host.docker.internal` (= IP bridge `docker0
 ```
 
 Gambaran lengkap lokal vs dev server (termasuk Prometheus/Grafana & SSH tunnel): [README → Arsitektur](../README.md#arsitektur).
-Ingin mencoba stack yang sama di laptop dulu (PostgreSQL container, profile `local-db`): [README → Menjalankan](../README.md#menjalankan).
+Ingin mencoba stack yang sama di laptop dulu (PostgreSQL container, profile `local-db`): [README → Menjalankan](../README.md#menjalankan);
+Grafana stack (Prometheus, Grafana, Loki, Tempo, Alloy) di laptop via Docker Compose: [`observability-docker-compose.md`](observability-docker-compose.md).
 
 Image aplikasi di-pull dari **Docker Hub** (`docker.io/hendisantika/belajar-sesi12:<run_number>`), bukan GHCR,
 karena GHCR sangat lambat dari dev server (lihat [langkah 5](#5-registry-image-docker-hub-deploy_registrydockerhub)).
@@ -94,7 +95,7 @@ gh secret set GRAFANA_ADMIN_PASSWORD --repo $REPO --env development   # opsional
 gh variable set DB_URL           --repo $REPO --env development --body "jdbc:postgresql://host.docker.internal:5432/book_db"
 gh variable set DB_USER          --repo $REPO --env development --body "book_app"
 gh variable set DB_NAME          --repo $REPO --env development --body "book_db"
-gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # kosong -> tanpa container db
+gh variable set COMPOSE_PROFILES --repo $REPO --env development --body ""   # kosong -> tanpa container db & tanpa Grafana stack Compose (langkah 7.2)
 gh variable set DEPLOY_REGISTRY  --repo $REPO --env development --body "dockerhub"  # pull dari Docker Hub (langkah 5)
 gh variable set APP_ORGANIZATION --repo $REPO --env development --body "Autochem"   # /actuator/info app.organization.name
 # Actuator lengkap lewat gateway (KHUSUS dev; production: biarkan default -> hanya /actuator/health tanpa detail)
@@ -121,7 +122,8 @@ reload nginx; aplikasi dibuat ulang bila env-nya berubah. Detail mode `none`/`he
 environment `production`.
 
 Opsional bila port bentrok: `GATEWAY_HOST_PORT`, `API_HOST_PORT`, `PROMETHEUS_HOST_PORT`, `GRAFANA_HOST_PORT`.
-`PROMETHEUS_HOST_PORT`/`GRAFANA_HOST_PORT` hanya berlaku untuk profile Compose `observability` (tidak dipakai di dev).
+`PROMETHEUS_HOST_PORT`/`GRAFANA_HOST_PORT`/`LOKI_HOST_PORT`/`TEMPO_HOST_PORT`/`ALLOY_HOST_PORT` hanya berlaku untuk profile
+Compose `observability` (tidak dipakai di dev, [langkah 7.2](#72-grafana-stack-docker-compose-vs-native-dev-server)).
 Bila `API_HOST_PORT` diubah dari `8081`, samakan target scrape Prometheus native
 ([observability langkah 1.2](observability-dev-server.md#12-konfigurasi-scrape--alert-rules-dari-repo)).
 `deploy.sh` menolak deploy bila `DB_USER`, `DB_PASS` atau `DB_URL` kosong (`GRAFANA_ADMIN_PASSWORD` hanya
@@ -352,4 +354,30 @@ Cek hasil deploy di Grafana:
 
 Ringkasan yang sama ada di [README → Akses Grafana dev server](../README.md#akses-grafana-dev-server); tidak bisa dibuka /
 login ditolak → [runbook: tabel diagnosa cepat](troubleshooting.md#1-tabel-diagnosa-cepat) (baris *Grafana dev tidak bisa dibuka*).
+
+### 7.2 Grafana stack: Docker Compose vs native (dev server)
+
+Repo ini punya **dua cara** menjalankan Grafana stack (Prometheus, Grafana, Loki, Tempo, Alloy) dengan fungsi yang sama:
+
+| | Docker Compose (laptop) | Native (dev server) |
+|---|---|---|
+| Panduan | [`observability-docker-compose.md`](observability-docker-compose.md) | [`observability-dev-server.md`](observability-dev-server.md) |
+| Cara jalan | profile Compose `observability` (`docker compose up -d`) | paket apt + systemd, di-install sekali (tidak ikut pipeline) |
+| Siklus hidup | ikut `docker compose up/down` aplikasi | terpisah dari deploy → rollback/redeploy aplikasi tidak menghapus data monitoring |
+| Endpoint span aplikasi | `http://alloy:4318/v1/traces` | `http://host.docker.internal:4318/v1/traces` (Alloy di IP `docker0`) |
+| Label log `env` | `local` | `dev` |
+| Retensi Loki/Tempo | 3 hari | 15 hari |
+| Akses Grafana | http://localhost:3000 | SSH tunnel → http://localhost:13000 ([langkah 7.1](#71-akses-grafana-dev)) |
+
+**Di dev server jangan aktifkan profile `observability`** (`COMPOSE_PROFILES` tetap kosong):
+
+* Port `127.0.0.1:3000`, `3100`, `3200`, `9090`, `12345` sudah dipakai service native → container gagal start
+  (*address already in use*), `docker compose up --wait` gagal dan `deploy.sh` rollback.
+* Log container akan dikirim dua kali (Alloy native + Alloy container) dan data monitoring hilang tiap
+  `docker compose down`.
+* Variable `OTLP_TRACING_ENDPOINT` di environment `development` mengarah ke Alloy native, bukan `alloy:4318`.
+
+Alur yang disarankan: coba dashboard, query LogQL/TraceQL & alert di **laptop** dengan Docker Compose dulu, lalu pasang
+versi native di dev server. File config keduanya ada di repo berdampingan: `*-compose.*` & `grafana/provisioning/`
+(laptop), `*-dev-server.*` & `grafana/dev-server/` (dev server).
 
