@@ -10,6 +10,7 @@ Dev server: [`deploy-dev-server.md`](deploy-dev-server.md) (PostgreSQL host, kon
 → bagian runbook ada di [langkah 6](deploy-dev-server.md#6-deploy).
 Monitoring dev server: [`observability-dev-server.md`](observability-dev-server.md) (Prometheus, Grafana, Loki & Tempo native, akses via SSH tunnel —
 [cara akses Grafana dev](#akses-grafana-dev-server)) — alert/metrics → bagian runbook ada di [tabel sinyal → tindakan](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel).
+Deploy gagal `Host key verification failed` (secret `DEPLOY_KNOWN_HOSTS`) → [bagian 6](#6-deploy-gagal-host-key-verification-failed-deploy_known_hosts).
 Grafana stack lokal (Docker Compose: Prometheus, Grafana, Loki, Tempo, Alloy): [`observability-docker-compose.md`](observability-docker-compose.md) → runbook-nya di [bagian 5](#5-grafana-stack-lokal-docker-compose).
 Actuator dev server **terbuka lengkap** lewat gateway (`GATEWAY_ACTUATOR=full`, kecuali `heapdump`): `http://<DEV_HOST>:8080/actuator/**`
 tanpa SSH tunnel → contoh & daftar endpoint di [observability langkah 3.1](observability-dev-server.md#31-actuator-lengkap-lewat-gateway-dev). Production: default hanya `GET /actuator/health`.
@@ -46,6 +47,7 @@ kosong* di tabel di bawah ([perbaikan escape `$${...}`](observability-dev-server
 | `db` gagal start: `failed to bind host port 127.0.0.1:5432/tcp: address already in use` | `ss -ltnp \| grep 5432` di server | Server sudah punya PostgreSQL sendiri di port 5432 | Pakai PostgreSQL host: `COMPOSE_PROFILES=` + `DB_URL=...host.docker.internal...` ([panduan](deploy-dev-server.md), [langkah 2–3](deploy-dev-server.md#2-izinkan-koneksi-dari-container-docker)); atau ubah `DB_HOST_PORT` |
 | Route baru di gateway (mis. `/swagger-ui`, `/actuator/...`) tetap 404 setelah ubah file di `gateway/` | `docker compose exec gateway grep <path> /etc/nginx/conf.d/default.conf`, `docker compose exec gateway printenv GATEWAY_ACTUATOR` | File di-mount, tapi template belum di-render ulang / nginx belum reload; atau `GATEWAY_ACTUATOR` bukan `full` | `docker compose exec gateway /docker-entrypoint.d/20-envsubst-on-templates.sh && docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload` (otomatis di `deploy.sh`); route yang diekspos: [README → API documentation](../README.md#api-documentation-swagger-ui) |
 | Deploy lama / `docker compose pull` timeout (`pull gagal (exit 124, timeout)`) | Log job deploy, `ps -eo etimes,args \| grep 'compose pull'` di server | Koneksi server ke registry lambat; image berubah besar tiap commit (fat jar) | Pull dari registry tercepat (`DEPLOY_REGISTRY`), layered jar, timeout + retry → [kasus 4](#4-kasus-pull-image-lambat-saat-deploy-dev-server) |
+| Deploy gagal di *Copy compose & config ke server*: `Host key verification failed` | Log job *Deploy (SSH)*: hanya `Host key verification failed.` (secret kosong / format salah) atau diawali `REMOTE HOST IDENTIFICATION HAS CHANGED` (key berbeda) | Secret `DEPLOY_KNOWN_HOSTS` kosong / salah / host tanpa `[..]:<port>`; host key server berganti (reinstall) | Scan + **verifikasi fingerprint** lalu `gh secret set DEPLOY_KNOWN_HOSTS` → [bagian 6](#6-deploy-gagal-host-key-verification-failed-deploy_known_hosts) |
 | Target Prometheus `book-service` **down** (dev server) | `curl -s 127.0.0.1:9090/api/v1/targets` (kolom `lastError`) | Container `api` mati, endpoint `prometheus` tidak diekspos, port bukan 8081 | [observability langkah 1.4 — Verifikasi](observability-dev-server.md#14-verifikasi) |
 | Grafana dev tidak bisa dibuka / login gagal | *(laptop)* terminal tunnel masih jalan? `curl -s localhost:13000/api/health` (`database: ok`); di server `systemctl is-active grafana-server`, `ss -ltn \| grep 3000` | Tunnel belum dibuka / port lokal bentrok (pakai `13000`/`19090`); `ssh: hostname contains invalid characters` = perintah multi-baris rusak saat disalin → pakai versi **satu baris**; password admin belum di-reset dengan `--config` | [Akses via SSH tunnel](observability-dev-server.md#3-akses-dari-laptop-ssh-tunnel), [reset password admin](observability-dev-server.md#24-start--set-password-admin), [verifikasi](observability-dev-server.md#25-verifikasi) |
 | Log dev tidak muncul di Loki (Grafana *Explore*) | `systemctl is-active loki alloy`, `curl -s 127.0.0.1:3100/ready`, `journalctl -u alloy -n 50`, `curl -s 127.0.0.1:12345/metrics \| grep loki_write_dropped` | Alloy tidak bisa baca Docker socket (user `alloy` belum di grup `docker` / belum restart), Loki belum *ready*, label filter salah (container bukan project `sesi12`) | `sudo usermod -aG docker alloy && sudo systemctl restart alloy`; cek target Alloy di http://127.0.0.1:12345 (via tunnel); [observability langkah 6.3](observability-dev-server.md#63-verifikasi). Log sebelum Alloy start memang tidak ada di Loki |
@@ -263,3 +265,48 @@ docker compose logs --since 10m alloy | grep -E 'level=(error|warn)'
 Smoke test CI tidak menjalankan profile `observability`; CI mematikan export span (`OTLP_TRACING_ENABLED=false`), jadi
 gejala di atas tidak memengaruhi pipeline. Masalah umum ringkas juga ada di [panduan langkah 8](observability-docker-compose.md#8-masalah-umum).
 
+## 6. Deploy gagal: `Host key verification failed` (`DEPLOY_KNOWN_HOSTS`)
+
+Job *Deploy (SSH)* menulis repo secret `DEPLOY_KNOWN_HOSTS` ke `~/.ssh/known_hosts` runner dan menjalankan `ssh`/`scp`
+dengan `BatchMode yes` → tidak ada prompt *"Are you sure you want to continue connecting"*; host key yang tidak dikenal
+atau berbeda langsung ditolak. Isi secret = public host key server dalam format baris `known_hosts`
+(port non-22 → `[<host>]:<port> ssh-ed25519 AAAA...`). Panduan lengkap: [deploy-dev langkah 4.1](deploy-dev-server.md#41-koneksi-ssh-deploy_known_hosts).
+
+### Bedakan dari error SSH lain
+
+| Pesan di log job | Artinya | Yang diperbaiki |
+|---|---|---|
+| hanya `Host key verification failed.` (tanpa peringatan lain) | secret kosong, atau host ditulis tanpa `[..]:<port>` / port berbeda dari `DEPLOY_PORT` | `DEPLOY_KNOWN_HOSTS` (bagian ini) |
+| `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!` + `Host key verification failed` | host key server **berbeda** dari isi secret | verifikasi dulu (reinstall / regenerate key / MITM?), lalu perbarui secret |
+| `Permission denied (publickey)` | host key **sudah cocok**; private key ditolak | `DEPLOY_SSH_KEY` / `authorized_keys` user `DEPLOY_USER` |
+| `Connection timed out` / `Connection refused` | belum sampai tahap host key | `DEPLOY_HOST`, `DEPLOY_PORT`, firewall / `sshd` |
+
+### Diagnosa (dari laptop)
+
+```bash
+REPO=hendisantika/belajar-sesi12
+HOST=<ip-dev-server>                                  # DEPLOY_HOST secret → tidak bisa dibaca balik
+PORT=$(gh variable get DEPLOY_PORT --repo $REPO)
+
+gh secret list --repo $REPO | grep DEPLOY_KNOWN_HOSTS  # ada? kapan terakhir diubah (isi tidak bisa dibaca)
+ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | ssh-keygen -lf -   # fingerprint yang dikirim server sekarang
+ssh-keygen -F "[$HOST]:$PORT" -l                      # fingerprint di known_hosts laptop (bila pernah konek)
+```
+
+Fingerprint `SHA256:...` dari jaringan harus sama dengan yang dibaca **di server** lewat sesi tepercaya
+(`sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Sama → secret yang salah; berbeda tanpa alasan → berhenti, cek ke admin server.
+
+### Perbaikan
+
+```bash
+ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS --repo $REPO   # di-pipe, tidak ditulis ke disk
+```
+
+Lalu *Actions → CI/CD → Re-run failed jobs* (atau *Run workflow*). Secret ini **repo secret**, bukan environment
+`development`. Jangan membuat salinan dengan `--env development`: secret environment **menimpa** secret repo bernama sama,
+sehingga ada dua sumber dan memperbarui yang repo tidak berefek.
+
+### Pencegahan
+
+* Setelah reinstall server / regenerate host key (`ssh-keygen -A`), perbarui secret **sebelum** deploy berikutnya.
+* Jangan mengakali dengan `StrictHostKeyChecking no` di workflow — itu menghapus perlindungan MITM.
