@@ -113,6 +113,13 @@ Datasource Grafana (ganti `<password>` dengan `GRAFANA_ADMIN_PASSWORD`):
 ```shell
 for u in prometheus loki tempo; do curl -s -u admin:<password> localhost:3000/api/datasources/uid/$u/health; echo; done
 # {"status":"OK",...} x3
+
+# link log <-> trace tersimpan utuh (bukan kosong), lihat catatan escape di langkah 5
+curl -s -u admin:<password> localhost:3000/api/datasources/uid/loki  | jq -r '.jsonData.derivedFields[].url'
+# {env="local"} | correlationId="${__value.raw}"
+# ${__value.raw}
+curl -s -u admin:<password> localhost:3000/api/datasources/uid/tempo | jq -r '.jsonData.tracesToLogsV2.query'
+# {env="local"} | traceId="${__trace.traceId}"
 ```
 
 Semua verifikasi di atas sekaligus (hasilnya ditulis ke [`docs/evidence/grafana-stack-evidence.md`](evidence/grafana-stack-evidence.md)):
@@ -148,6 +155,12 @@ Query yang sama berlaku di dev server (ganti `env="local"` → `env="dev"`): [Lo
 
 Catatan:
 
+* **Escape `$${...}`:** provisioning Grafana mengganti `${...}` di file datasource dengan environment variable. Agar
+  `${__value.raw}` (link `traceId`/`correlationId` di log) dan `${__trace.traceId}` (*Logs for this span*) tidak jadi
+  kosong, file di [`grafana/provisioning/datasources/`](../observability/grafana/provisioning/datasources) menulis
+  `$${__value.raw}` & `$${__trace.traceId}`. Tanpa escape, link membuka query kosong (`traceId=""`) walau health
+  datasource OK. Ubah file datasource → tetap pakai `$${...}`, lalu `docker compose restart grafana`.
+  Dev server: [observability-dev 7.4](observability-dev-server.md#74-link-log--trace-kosong-escape--datasource-grafana).
 * Label log: `env="local"` (dev server: `env="dev"`), `service` (`api`/`gateway`), `container`, `level`.
   `correlationId`, `traceId`, `spanId` disimpan sebagai *structured metadata* (filter dengan `| nama="nilai"`).
 * Trace baru bisa dicari (*Search*/TraceQL) setelah ± 30–60 detik; buka per `traceId` bisa seketika.
@@ -178,7 +191,7 @@ Latihan dengan evidence ([`docs/evidence/`](evidence)):
 | [`observability/loki/loki-compose.yaml`](../observability/loki/loki-compose.yaml) | Loki single binary, filesystem `/loki`, retensi 3 hari, structured metadata |
 | [`observability/tempo/tempo-compose.yaml`](../observability/tempo/tempo-compose.yaml) | Tempo monolithic, OTLP gRPC `:4317`, storage `/var/tempo`, retensi 3 hari |
 | [`observability/alloy/config-compose.alloy`](../observability/alloy/config-compose.alloy) | log container → Loki (label & structured metadata), OTLP `alloy:4318` → Tempo |
-| [`observability/grafana/provisioning/datasources/`](../observability/grafana/provisioning/datasources) | datasource Prometheus, Loki (link `correlationId`/`traceId`), Tempo (trace → log) |
+| [`observability/grafana/provisioning/datasources/`](../observability/grafana/provisioning/datasources) | datasource Prometheus, Loki (link `correlationId`/`traceId`), Tempo (trace → log); variable Grafana ditulis `$${...}` ([langkah 5](#5-memakai-grafana)) |
 | [`observability/prometheus/prometheus.yml`](../observability/prometheus/prometheus.yml) | scrape `api:8080/actuator/prometheus` + alert rules |
 
 Data tersimpan di volume `prometheus-data`, `grafana-data`, `loki-data`, `tempo-data`, `alloy-data`.
@@ -215,6 +228,7 @@ Ringkasan; versi lengkap (perintah diagnosa + 10 kasus gejala → cek → penyeb
 | Gejala | Penyebab & perbaikan |
 |---|---|
 | Datasource Loki/Tempo tidak ada di Grafana | Container Grafana lama tidak dibuat ulang → `docker compose restart grafana` |
+| Klik `traceId` / `correlationId` / *Logs for this span* membuka query **kosong** (`traceId=""`) | File datasource memakai `${...}` tanpa escape → tulis `$${...}` lalu `docker compose restart grafana`; cek dengan perintah di [langkah 4](#4-verifikasi) |
 | Log tidak muncul di Loki | `COMPOSE_PROJECT_NAME` bukan `sesi12` (filter Alloy); Loki belum *ready* (tunggu ± 30 detik); cek UI Alloy http://localhost:12345 & `docker compose logs alloy` |
 | Trace tidak muncul di Tempo | `docker compose exec api printenv OTLP_TRACING_ENABLED` harus `true` (tambahkan ke `.env`, lalu `docker compose up -d api`); `curl -s localhost:12345/metrics \| grep otelcol_exporter_send_failed_spans` |
 | Log `api` berisi `Failed to export spans` | Profile `observability` tidak jalan (Alloy tidak ada) tapi `OTLP_TRACING_ENABLED=true` → jalankan profile atau set `false` |
