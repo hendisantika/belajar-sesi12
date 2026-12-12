@@ -184,7 +184,7 @@ ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS --
 
 | Gejala di job *Deploy (SSH)* | Penyebab | Tindakan |
 |---|---|---|
-| `Host key verification failed` di *Copy compose & config ke server* | secret kosong / salah / host ditulis tanpa `[..]:<port>` | ulangi langkah 1–3 |
+| `Host key verification failed` di *Copy compose & config ke server* | secret kosong / salah / entri untuk port lain (`[<host>]:<port-lain>`, mis. port SSH diganti) | ulangi langkah 1–3 |
 | Gagal setelah server di-reinstall / SSH host key di-regenerate | host key server memang berganti | verifikasi fingerprint baru di server (langkah 2), lalu langkah 3 |
 | Host key berubah tanpa ada perubahan server | kemungkinan IP berpindah atau MITM | **jangan** langsung scan ulang; cek ke admin server dulu |
 
