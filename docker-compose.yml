@@ -86,7 +86,7 @@ services:
     networks: [ backend ]
 
   gateway:
-    image: nginx:1.29-alpine
+    image: nginx:1.31-alpine
     restart: unless-stopped
     volumes:
       # template di-render (envsubst ${GATEWAY_*}) ke /etc/nginx/conf.d/default.conf saat container start
