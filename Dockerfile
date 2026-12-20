@@ -8,7 +8,7 @@
 # =====================================================================
 
 # ---- build stage ----
-FROM maven:3.10.0-eclipse-temurin-25 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /src
 # Copy pom.xml dulu -> layer dependency di-cache selama pom tidak berubah
 COPY pom.xml .
